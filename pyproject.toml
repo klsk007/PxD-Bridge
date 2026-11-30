@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pxd-bridge"
+dynamic = ["version"]
+description = "Predict periodic electron densities with an EqV3 OMat-G encoder and an EdenGNN-Uni decoder"
+readme = "README.md"
+license-files = ["licenses/EdenGNN-MIT.txt"]
+requires-python = ">=3.10"
+dependencies = [
+    "ase>=3.24",
+    "numpy>=1.26,<3",
+    "scipy>=1.12",
+    "torch>=2.5,<2.6",
+    "torch-geometric>=2.5,<2.8",
+    "e3nn==0.5.6",
+    "vesin>=0.3,<0.7",
+    "omegaconf>=2.3",
+]
+
+[project.scripts]
+pxd-predict = "pxd_bridge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "pxd_bridge.__version__"}
+
+[tool.setuptools.package-data]
+pxd_bridge = ["data/*.yaml", "data/*.pt"]
