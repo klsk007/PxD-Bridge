@@ -1,8 +1,8 @@
 # PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v1.0.0
 
-This private research version predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen features from a potential trained on energies and forces to a density decoder. On 100 archived crystal deformations, the model predicted charge redistribution with a mean error of **0.6701% of the valence electron count**, compared with **0.7390% for EdenGNN-Uni**. EdenGNN-Uni had the lower mean total-density error on the 965-crystal bulk test.
+PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen features from a potential trained on energies and forces to a density decoder. On 100 archived crystal deformations, the model predicted charge redistribution with a mean error of **0.6701% of the valence electron count**, compared with **0.7390% for EdenGNN-Uni**. EdenGNN-Uni had the lower mean total-density error on the 965-crystal bulk test.
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The package includes the trained bridge, layer readout and student decoder. Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v1.0.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v1.0.0) includes an installable Python wheel and the trained weights for the bridge, layer readout and student decoder. Supply the original EqV3 OMat-G encoder checkpoint separately.
 
 ## Model and selection
 
