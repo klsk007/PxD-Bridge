@@ -1,4 +1,4 @@
-"""Read natural-parity atom features from the original, frozen EqV3 OMat-G."""
+"""Read dual-parity atom features from the original, frozen EqV3 OMat-G."""
 
 import hashlib
 from pathlib import Path
@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 OMAT_SHA256 = "1c4b9139c1a14094ed724c3addd584ce07afaf0032e1ec77490d2c60ed8b8a2b"
-MODEL_SHA256 = "b73c86f37118e56a3fcc6971804a4b0c7304d307b585c11f992f045f4fbdea7c"
+MODEL_SHA256 = "10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45"
 
 
 def verify_weights(path, expected):
@@ -44,6 +44,7 @@ class Encoder:
     @torch.no_grad()
     def __call__(self, atoms):
         # Evaluate EqV3 in the cyclic y,z,x basis used at the Eden interface.
+        # Spatial inversion negates positions while keeping the periodic cell right-handed.
         positions = atoms.positions[:, [1, 2, 0]]
         cell = atoms.cell.array[:, [1, 2, 0]]
         states = {}
@@ -68,7 +69,7 @@ class Encoder:
                 geometry = Atoms(
                     numbers=atoms.numbers,
                     positions=sign * positions,
-                    cell=sign * cell,
+                    cell=cell,
                     pbc=True,
                 )
                 batch = self.collate(
@@ -80,12 +81,17 @@ class Encoder:
         finally:
             for handle in handles:
                 handle.remove()
+
         parity = np.repeat([(-1) ** ell for ell in range(5)], [1, 3, 5, 7, 9])
         parity = torch.as_tensor(parity, dtype=torch.float32, device=self.device)
-        values = tuple((x + y * parity) * 0.5 for x, y in zip(*outputs))
+        even = tuple((x + y * parity) * 0.5 for x, y in zip(*outputs))
+        odd = tuple(((x - y * parity) * 0.5)[:, :, 1:] for x, y in zip(*outputs))
         if any(
             x.shape != (len(atoms), 128, 25) or not torch.isfinite(x).all()
-            for x in values
+            for x in even
+        ) or any(
+            x.shape != (len(atoms), 128, 24) or not torch.isfinite(x).all()
+            for x in odd
         ):
             raise ValueError("EqV3 returned an invalid layer representation")
-        return values
+        return even, odd

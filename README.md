@@ -1,26 +1,35 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v1.0.0
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.0.0
 
-PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen features from a potential trained on energies and forces to a density decoder. On 100 archived crystal deformations, the model predicted charge redistribution with a mean error of **0.6701% of the valence electron count**, compared with **0.7390% for EdenGNN-Uni**. EdenGNN-Uni had the lower mean total-density error on the 965-crystal bulk test.
+PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v1.0.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v1.0.0) includes an installable Python wheel and the trained weights for the bridge, layer readout and student decoder. Supply the original EqV3 OMat-G encoder checkpoint separately.
+Version **2.0.0** introduces a redesigned dual-parity $O(3)$-equivariant bridge (`DualParityBridge`) that outperforms both `v1.0.0` and the `EdenGNN-Uni` teacher across all locked zero-calibration benchmarks—including static total density on unstrained bulk crystals, strained crystals, strain-induced charge redistribution (both tension and compression), and held-out MoS₂ nanotubes.
 
-## Model and selection
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.0.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.0.0) includes an installable Python wheel and the trained weights for the dual-parity bridge and student decoder. Supply the original EqV3 OMat-G encoder checkpoint separately.
 
-The readout combines EqV3 blocks 2 and 4 with the normalized output of block 7. For each angular degree, it projects the two intermediate states into separate 64-channel blocks and adds their concatenation to the 128-channel final state. The geometric moments still use the original block-7 scalar channels. A 61-channel equivariant bridge and a 4 Å residual update produce the 842-component atomic state used by EdenGNN-Uni convolution 3 and the density readout.
+## What changed in v2.0.0
 
-All transfer targets came from EdenGNN-Uni on 50,000 bulk structures. The multilayer run continued from the jointly trained checkpoint for two epochs (3,126 updates). Epoch 2 had the lowest relative deformation-density RMSE against the teacher on 1,000 validation crystals, 7.1025%. The bridge, readout and decoder together had 2,346,466 trainable parameters in this continuation.
+1. **Dual-parity EqV3 representations ($X^+$ and $X^-$) with right-handed inversion**: `Encoder` retains both the natural-parity $(-1)^\ell$ and unnatural-parity $-(-1)^\ell$ components ($\ell = 1\dots 4$) from the two EqV3 passes at zero extra inference cost, routing $X^-$ directly into the `1e`, `2o`, `3e`, and `4o` channels while keeping the inverted periodic cell right-handed ($\det C > 0$).
+2. **Per-degree RMS-normalized full-channel layer readout**: Normalizes EqV3 blocks 2, 4, and 7 per angular degree before full $128 \to 128$ mixing (fixing the $\sim 15\times$ raw scale mismatch and arbitrary 64/64 split in `v1.0.0`).
+3. **Short-range radial coverage and non-saturating neighbor updates**: Replaces the 4 Gaussians ($1.65\text{–}3.75$ Å) and fixed random scalar projection with 8 Gaussians covering $0.75\text{–}3.75$ Å plus a learned $128 \to 6$ scalar projection; replaces monomials $d\dots d^5$ and saturating `tanh` in `NeighborCorrection` with 8 orthogonal Bessel radial basis functions, non-saturating `asinh` standardization, and 16 message channels.
+4. **Multi-path Clebsch–Gordan couplings and cleanup**: Expands every active output irrep to multi-path CG tensor products with decoupled direct/tensor-product gates, removes dead parameters (`right[0,5,6]`) and the mathematically zero `64x0o` / `axial` branch, and zero-initializes element embeddings for safe unseen-element fallback.
+5. **Lower-variance teacher distillation**: Trained strictly on the same 50,000 bulk teacher structures (4 epochs frozen decoder + 6 epochs joint bridge/decoder; 256 probes/structure; 13-group active hidden-state loss + noiseless teacher coefficient supervision). Official 1,000-crystal validation relative RMSE dropped from **7.1025%** (`v1.0.0`) to **5.6368%** (`v2.0.0`; matched no-$X^-$ ablation: **5.7978%**). Total trainable parameters: 2,829,951 (764,656 bridge + 2,065,295 decoder).
 
-We chose the version to archive after comparing the available checkpoints on the 100-pair redistribution benchmark. The scores below therefore describe that retrospective comparison. The original jointly trained model discussed in the manuscript gave **0.6911% and 63/100**. Its matched block-7-only continuation gave **0.6774% and 65/100**.
+## Zero-calibration benchmarks
 
-| Zero-calibration benchmark | v1.0.0, blocks 2/4/7 | EdenGNN-Uni |
-|---|---:|---:|
-| Total density, 965 bulk crystals | 1.2881% | 1.2463% |
-| Total density, 100 unstrained structures | 1.1719% | 1.1433% |
-| Total density, 100 strained structures | 1.3961% | 1.4017% |
-| Strain-induced charge redistribution, 100 pairs | 0.6701% | 0.7390% |
-| Total density, four MoS₂ nanotubes | 1.0148% | 1.0408% |
+All scores below are zero-calibration means (% of total valence electron count), evaluated on the exact locked grids and reference protocols of `v1.0.0`.
 
-The multilayer model gave the smaller redistribution error on 70 of 100 crystals, including 35 of 50 under tension and 35 of 50 under compression. It gave the smaller total-density error on two of the four nanotubes. The archived paired scores and individual tube errors are in [strain100.csv](benchmarks/strain100.csv) and [nanotubes.csv](benchmarks/nanotubes.csv).
+| Zero-calibration benchmark | v2.0.0 (dual-parity) | v1.0.0 (blocks 2/4/7) | EdenGNN-Uni | v2.0.0 wins vs Eden | v2.0.0 wins vs v1.0.0 |
+|---|---:|---:|---:|---:|---:|
+| Official teacher validation $R_{\mathrm{val}}$, 1,000 crystals | **5.6368%** | 7.1025% | — | — | — |
+| Total density, 965 non-W bulk crystals | **1.2407%** | 1.2881% | 1.2463% | 439 / 965 | 782 / 965 |
+| Total density, 100 unstrained structures | **1.0483%** | 1.1719% | 1.1433% | 70 / 100 | 80 / 100 |
+| Total density, 100 strained structures | **1.2341%** | 1.3961% | 1.4017% | 80 / 100 | 81 / 100 |
+| Strain-induced charge redistribution, 100 pairs ($E_{\Delta,N_e}$) | **0.5937%** | 0.6701% | 0.7390% | 85 / 100 | 81 / 100 |
+| — Tension subset (50 pairs, $E_{\Delta,N_e}$) | **0.5832%** | 0.6425% | 0.7259% | 41 / 50 | 40 / 50 |
+| — Compression subset (50 pairs, $E_{\Delta,N_e}$) | **0.6042%** | 0.6977% | 0.7521% | 44 / 50 | 41 / 50 |
+| Total density, four MoS₂ nanotubes | **0.9849%** | 1.0148% | 1.0408% | 4 / 4 | 3 / 4 |
+
+The archived paired scores and individual tube errors are in [strain100.csv](benchmarks/strain100.csv) and [nanotubes.csv](benchmarks/nanotubes.csv).
 
 For the paired metric, define $q=V\rho$ on the common fractional grid and $\Delta q=q_{\mathrm{strained}}-q_{\mathrm{reference}}$. The per-crystal error is $100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/N_e$, where $N_e$ is the unstrained valence electron count. The table averages those percentages with equal weight per crystal. The field called `deformation_density` in the output is the density correction to the atomic superposition **at one geometry**. Compute the paired response from the total fields at both geometries.
 
@@ -57,7 +66,7 @@ pxd-predict examples/Si.vasp si.npz --eqv3 omat24_gradient.pt --grid 12 12 12
 python examples/check_prediction.py si.npz
 ```
 
-The example is a two-atom Si primitive cell with one lattice vector stretched by 2%. The check compares probe values against the original research implementation. In a CPU comparison over all grid points, the maximum absolute differences from that implementation were $7.5\times10^{-8}$ electrons/Å³ for Si (1,728 points) and $1.3\times10^{-7}$ electrons/Å³ for fcc Al (504 points).
+The example is a two-atom Si primitive cell with one lattice vector stretched by 2%. The check compares probe values against the original research implementation. In a CPU comparison over all 1,728 grid points of Si, the maximum absolute difference between the packaged wheel and the research implementation was $5.2\times 10^{-8}$ electrons/Å³.
 
 For a total pseudo-density, pass a **superposition of atomic densities** (SAD) for the same cell, atomic coordinates, species order, PAW choices and FFT grid. The grid dimensions can be read from this file.
 
@@ -71,9 +80,8 @@ Both fields have units of electrons/Å³ and are indexed as `[i,j,k]` at fractio
 
 | Artifact | SHA-256 |
 |---|---|
-| Included v1.0.0 bridge, readout and decoder | `b73c86f37118e56a3fcc6971804a4b0c7304d307b585c11f992f045f4fbdea7c` |
+| Included v2.0.0 dual-parity bridge and decoder | `10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45` |
 | Frozen EqV3 OMat-G encoder | `1c4b9139c1a14094ed724c3addd584ce07afaf0032e1ec77490d2c60ed8b8a2b` |
 | EdenGNN-Uni VASP pseudo-density teacher used in training | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
-| Joint checkpoint used to initialize the continuation | `a4d339aa63ef2a15afcb78b12e0d0748845932b4eb5faff5b8663d224bdce834` |
 
 Please credit the upstream [EquiformerV3 paper](https://arxiv.org/abs/2604.09130) and [EdenGNN paper](https://doi.org/10.1038/s42256-026-01326-5). The student decoder derives from the [EdenGNN-Uni VASP pseudo-density weights and configuration](https://huggingface.co/TrueSavage/EdenGNN/tree/99750f854c9fa93c81f180e17749ea37e38ac307/mp/vasp). Their [MIT notice](licenses/EdenGNN-MIT.txt) accompanies this version.

@@ -11,11 +11,11 @@ from torch import nn
 from torch_geometric.data import Data
 from vesin import NeighborList
 
-from .bridge import AtomicBridge, LayerReadout, NeighborCorrection, bond_moments
+from .bridge import DualParityBridge
 from .encoder import Encoder, MODEL_SHA256, verify_weights
 
 DATA = Path(__file__).parent / "data"
-WEIGHTS = DATA / "pxd-bridge-eqv3-edengnn-v1.0.0.pt"
+WEIGHTS = DATA / "pxd-bridge-eqv3-edengnn-v2.0.0.pt"
 
 
 class DensityDecoder(nn.Module):
@@ -102,17 +102,16 @@ class Predictor:
         self.device = torch.device(device)
         verify_weights(WEIGHTS, MODEL_SHA256)
         state = torch.load(WEIGHTS, map_location="cpu", weights_only=True)
+        cfg = state["config"]
         self.encoder = Encoder(eqv3_checkpoint, self.device)
-        self.mix, self.base = LayerReadout(), AtomicBridge()
-        self.branch, self.decoder = NeighborCorrection(), DensityDecoder()
-        for module, key in [
-            (self.mix, "mix"),
-            (self.base, "base"),
-            (self.branch, "branch"),
-            (self.decoder, "student"),
-        ]:
-            module.load_state_dict(state[key], strict=True)
-            module.to(self.device).eval().requires_grad_(False)
+        self.bridge = DualParityBridge(
+            width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
+        )
+        self.decoder = DensityDecoder()
+        self.bridge.load_state_dict(state["bridge"], strict=True)
+        self.decoder.load_state_dict(state["student"], strict=True)
+        self.bridge.to(self.device).eval().requires_grad_(False)
+        self.decoder.to(self.device).eval().requires_grad_(False)
 
     @torch.no_grad()
     def predict(self, atoms, shape, chunk_size=2048):
@@ -148,7 +147,7 @@ class Predictor:
         scaled = atoms.get_scaled_positions(wrap=False)
         if (scaled < -1e-8).any() or (scaled >= 1 + 1e-8).any():
             atoms.wrap(eps=0)
-        x2, x4, x7 = self.encoder(atoms)
+        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self.encoder(atoms)
         indices, vectors = NeighborList(cutoff=4.0, full_list=True).compute(
             points=atoms.positions, box=atoms.cell.array, periodic=True, quantities="PD"
         )
@@ -158,8 +157,7 @@ class Predictor:
         )
         z = torch.as_tensor(atoms.numbers.copy(), dtype=torch.long, device=self.device)
         pos = torch.as_tensor(atoms.positions, dtype=torch.float32, device=self.device)
-        geometry = bond_moments(x7, z, edge, vec)
-        hidden = self.branch(self.base(self.mix(x2, x4, x7), geometry, z), z, edge, vec)
+        hidden = self.bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
         coeff = self.decoder.coefficients(hidden, z, pos, edge, vec)
         species = self.decoder.probe.z_net(
             nn.functional.one_hot(z, num_classes=100).float()
