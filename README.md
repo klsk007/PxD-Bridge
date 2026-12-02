@@ -31,7 +31,26 @@ All scores below are zero-calibration means (% of total valence electron count),
 
 The archived paired scores and individual tube errors are in [strain100.csv](benchmarks/strain100.csv) and [nanotubes.csv](benchmarks/nanotubes.csv).
 
-For the paired metric, define $q=V\rho$ on the common fractional grid and $\Delta q=q_{\mathrm{strained}}-q_{\mathrm{reference}}$. The per-crystal error is $100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/N_e$, where $N_e$ is the unstrained valence electron count. The table averages those percentages with equal weight per crystal. The field called `deformation_density` in the output is the density correction to the atomic superposition **at one geometry**. Compute the paired response from the total fields at both geometries.
+### Extended full-periodic-table blind benchmark (578 pairs, 79 elements)
+
+To evaluate generalization across chemistry and out-of-distribution structural perturbations beyond the original locked sets, we constructed an expanded nonmagnetic VASP blind benchmark (`ISPIN=1`, `ENCUT=520 eV`, `EDIFF=1e-6`, `PREC=Accurate`, `LASPH=.TRUE.`, matched fine FFT grids `NGXF/NGYF/NGZF`, local PAW-PBE potentials matching EdenGNN's `pseudo.json`, disjoint from `strain100`) comprising **578 reference–perturbed pairs** (1–42 atoms/cell, **79 distinct elements**) split between **lattice strain** (290 pairs: 143 tension + 147 compression) and **random atomic displacements / rattle** (288 pairs).
+
+| Extended blind benchmark ($n$, 79 elements) | Metric | v2.0.0 (dual-parity) | v2.0.0 (no-$X^-$ ablation) | v1.0.0 (blocks 2/4/7) | EdenGNN-Uni | v2.0.0 wins vs Eden | v2.0.0 wins vs v1.0.0 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **All pairs (578)** | Unperturbed total density $E_\rho(0)$ | **0.6755%** | 0.6757% | 0.7161% | 0.6845% | 287 / 578 (`-0.0090 pp`) | 451 / 578 (`-0.0406 pp`) |
+| | Perturbed total density $E_\rho(u)$ | **0.7726%** | 0.7725% | 0.8095% | 0.8352% | 432 / 578 (`-0.0626 pp`) | 438 / 578 (`-0.0369 pp`) |
+| | Charge redistribution $E_{\Delta,N_e}$ | **0.3829%** | 0.3827% | 0.3895% | 0.4652% | **542 / 578** (`93.8%`, `-0.0823 pp`) | 337 / 578 (`-0.0066 pp`) |
+| | Relative redistribution $E_{\Delta,\mathrm{rel}}$ | **4.6957%** | 4.6895% | 4.8131% | 5.6462% | **542 / 578** (`-0.9505 pp`) | 337 / 578 (`-0.1174 pp`) |
+| **Lattice strain (290)** | Perturbed total density $E_\rho(u)$ | **0.7734%** | 0.7743% | 0.8120% | 0.8115% | 186 / 290 (`-0.0381 pp`) | 217 / 290 (`-0.0386 pp`) |
+| | Charge redistribution $E_{\Delta,N_e}$ | **0.3338%** | 0.3332% | 0.3447% | 0.3938% | **263 / 290** (`90.7%`, `-0.0600 pp`) | 185 / 290 (`-0.0108 pp`) |
+| — Tension (143) | $E_\rho(u)$ / $E_{\Delta,N_e}$ | **0.8227%** / **0.3349%** | 0.8201% / 0.3340% | 0.8571% / 0.3398% | 0.8533% / 0.3916% | 91 / 143 · **129 / 143** | 101 / 143 · 85 / 143 |
+| — Compression (147) | $E_\rho(u)$ / $E_{\Delta,N_e}$ | **0.7255%** / **0.3328%** | 0.7297% / 0.3324% | 0.7681% / 0.3494% | 0.7709% / 0.3960% | 95 / 147 · **134 / 147** | **116 / 147** · **100 / 147** |
+| **Atomic displacement / rattle (288)** | Perturbed total density $E_\rho(u)$ | **0.7717%** | 0.7707% | 0.8070% | 0.8590% | **246 / 288** (`85.4%`, `-0.0873 pp`) | 221 / 288 (`-0.0353 pp`) |
+| | Charge redistribution $E_{\Delta,N_e}$ | **0.4323%** | 0.4325% | 0.4346% | 0.5371% | **279 / 288** (`96.9%`, `-0.1048 pp`) | 152 / 288 (`-0.0023 pp`) |
+
+The full per-crystal scores and bootstrap summary (with 95% confidence intervals) are archived in [periodic_table_578.csv](benchmarks/periodic_table_578.csv) and [periodic_table_578_summary.json](benchmarks/periodic_table_578_summary.json). Note that on these nonmagnetic bulk crystals, `v2.0.0` and its matched no-$X^-$ ablation achieve nearly identical DFT accuracy—showing that most of the real-space DFT gain over `v1.0.0` stems from the per-degree RMS-normalized layer readout, short-range `<1.65 Å` radial coverage, non-saturating neighbor updates, expanded multi-path CG couplings, and dead-channel cleanup—while the dual-parity $X^-$ branch preserves exact $O(3)$ completeness and reduces official teacher validation $R_{\mathrm{val}}$ (`5.6368%` vs `5.7978%`).
+
+For the paired metric, define $q=V\rho$ on the common fractional grid and $\Delta q=q_{\mathrm{perturbed}}-q_{\mathrm{reference}}$. The per-crystal error is $100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/N_e$, where $N_e$ is the unperturbed valence electron count (and $E_{\Delta,\mathrm{rel}} = 100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{DFT}}|$). The table averages those percentages with equal weight per crystal. The field called `deformation_density` in the output is the density correction to the atomic superposition **at one geometry**. Compute the paired response from the total fields at both geometries.
 
 ## Installation
 
