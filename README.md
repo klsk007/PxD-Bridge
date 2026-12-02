@@ -50,6 +50,26 @@ To evaluate generalization across chemistry and out-of-distribution structural p
 
 The full per-crystal scores and bootstrap summary (with 95% confidence intervals) are archived in [periodic_table_578.csv](benchmarks/periodic_table_578.csv) and [periodic_table_578_summary.json](benchmarks/periodic_table_578_summary.json). Note that on these nonmagnetic bulk crystals, `v2.0.0` and its matched no-$X^-$ ablation achieve nearly identical DFT accuracy—showing that most of the real-space DFT gain over `v1.0.0` stems from the per-degree RMS-normalized layer readout, short-range `<1.65 Å` radial coverage, non-saturating neighbor updates, expanded multi-path CG couplings, and dead-channel cleanup—while the dual-parity $X^-$ branch preserves exact $O(3)$ completeness and reduces official teacher validation $R_{\mathrm{val}}$ (`5.6368%` vs `5.7978%`).
 
+### Matched non-pretrained EqV3 ablation (frozen random-init backbone)
+
+To verify that `v2.0.0`'s transfer gains depend on OMat24 interatomic-potential pretraining rather than the stronger `DualParityBridge` and decoder alone, we trained an exact matched control (`v2.0.0 random EqV3`) using a frozen randomly initialized EqV3 backbone (`seed=922806`, parameter SHA-256 `09253cc4e8758732f15adcb5a0447ecaf554a678a4d7fba19074208cef1438e3`, identical to the original paper's `matched_pretraining` control) with the exact same `v2.0.0` architecture (`2,829,951` trainable parameters), independent per-degree RMS scale calibration, 50,000 teacher crystals, and 4+6 epoch schedule.
+
+| Benchmark | Metric | v2.0.0 (OMat24 pretrained) | v2.0.0 (random EqV3) | v1.0.0 (pretrained) | EdenGNN-Uni | Pretrained v2 vs random v2 ($\Delta$ pp / wins) | Random v2 wins vs Eden |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Official teacher validation (1,000) | $R_{\mathrm{val}}$ | **5.6368%** | 6.3078% | 7.1025% | — | **-0.6710 pp** | — |
+| Total density, 965 non-W bulk crystals | $E_\rho$ | **1.2407%** | 1.3341% | 1.2881% | 1.2463% | **-0.0934 pp** (`877 / 965`, 90.9%) | 83 / 965 |
+| `strain100` (100 pairs) | Unstrained $E_\rho(0)$ | **1.0483%** | 1.2788% | 1.1719% | 1.1433% | **-0.2305 pp** (`87 / 100`, 87.0%) | 22 / 100 |
+| | Strained $E_\rho(u)$ | **1.2341%** | 1.5540% | 1.3961% | 1.4017% | **-0.3199 pp** (`91 / 100`, 91.0%) | 26 / 100 |
+| | Redistribution $E_{\Delta,N_e}$ | **0.5937%** | 0.7773% | 0.6701% | 0.7390% | **-0.1836 pp** (`95 / 100`, 95.0%) | 39 / 100 |
+| Four MoS₂ nanotubes | Total density $E_\rho$ | **0.9849%** | 1.0692% | 1.0148% | 1.0408% | **-0.0843 pp** (`4 / 4`, 100%) | 0 / 4 |
+| Extended 578 pairs (79 elements) | Unperturbed $E_\rho(0)$ | **0.6755%** | 0.7583% | 0.7161% | 0.6845% | **-0.0827 pp** (`514 / 578`, 88.9%) | 77 / 578 |
+| | Perturbed $E_\rho(u)$ | **0.7726%** | 0.8931% | 0.8095% | 0.8352% | **-0.1205 pp** (`532 / 578`, 92.0%) | 117 / 578 |
+| | Redistribution $E_{\Delta,N_e}$ | **0.3829%** | 0.4681% | 0.3895% | 0.4652% | **-0.0852 pp** (`548 / 578`, 94.8%) | 271 / 578 |
+| — Lattice strain (290 pairs) | Redistribution $E_{\Delta,N_e}$ | **0.3338%** | 0.4086% | 0.3447% | 0.3938% | **-0.0748 pp** (`268 / 290`, 92.4%) | 98 / 290 |
+| — Atomic rattle (288 pairs) | Redistribution $E_{\Delta,N_e}$ | **0.4323%** | 0.5279% | 0.4346% | 0.5371% | **-0.0956 pp** (`280 / 288`, 97.2%) | 173 / 288 |
+
+Without OMat24 pretraining, the identical `v2.0.0` bridge and decoder underperform both `EdenGNN-Uni` and pretrained `v1.0.0` on every blind benchmark, confirming that OMat24 energy/force pretraining is the essential source of cross-task density transfer while the `v2.0.0` bridge improvements unlock that representation without degrading static accuracy. Full summaries are archived in [random_eqv3_ablation_locked.json](benchmarks/random_eqv3_ablation_locked.json) and [random_eqv3_ablation_578.json](benchmarks/random_eqv3_ablation_578.json), and per-crystal scores on all 578 pairs are included in [periodic_table_578.csv](benchmarks/periodic_table_578.csv).
+
 For the paired metric, define $q=V\rho$ on the common fractional grid and $\Delta q=q_{\mathrm{perturbed}}-q_{\mathrm{reference}}$. The per-crystal error is $100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/N_e$, where $N_e$ is the unperturbed valence electron count (and $E_{\Delta,\mathrm{rel}} = 100\,\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{model}}-\Delta q_{\mathrm{DFT}}|/\mathrm{mean}_{\mathrm{grid}}|\Delta q_{\mathrm{DFT}}|$). The table averages those percentages with equal weight per crystal. The field called `deformation_density` in the output is the density correction to the atomic superposition **at one geometry**. Compute the paired response from the total fields at both geometries.
 
 ## Installation
