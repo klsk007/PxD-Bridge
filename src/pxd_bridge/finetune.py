@@ -1,0 +1,730 @@
+"""Few-shot and domain fine-tuning of PxD-Bridge on VASP CHGCAR(.gz) targets.
+
+Keeps the upstream EqV3 OMat-G encoder frozen, caches its dual-parity features once per
+structure, and adapts DualParityBridge (and optionally DensityDecoder) using hybrid
+uniform + |delta_rho|-importance voxel sampling with L2-SP anchor regularization toward
+the pretrained v2.0.0 checkpoint.
+"""
+
+import argparse
+import json
+import math
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+
+from . import __version__
+from .density import (
+    ProbeGrid,
+    build_graph_inputs,
+    load_bridge_decoder,
+    prepare_atoms,
+)
+from .encoder import Encoder
+from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
+
+
+@dataclass
+class SampleSpec:
+    name: str
+    chgcar: Path
+    sad_chgcar: Path | None = None
+    potcar: Path | None = None
+    split: str = "auto"  # "train", "val", or "auto"
+
+
+@dataclass
+class FinetuneConfig:
+    eqv3: Path
+    output: Path
+    samples: list[SampleSpec]
+    weights: Path | None = None
+    scope: str = "bridge"  # "bridge", "joint", or "decoder"
+    epochs: int = 40
+    steps_per_epoch: int = 0  # 0 -> len(train_samples) * passes_per_epoch
+    passes_per_epoch: int = 4
+    probes_per_step: int = 1024
+    val_probes: int = 8192
+    importance_fraction: float = 0.5
+    val_fraction: float = 0.1
+    val_mode: str = "auto"  # "auto", "structures", or "voxels"
+    lr: float = 1e-4
+    decoder_lr: float = 1.5e-5
+    weight_decay: float = 1e-4
+    anchor_weight: float = 1e-4
+    rmse_weight: float = 0.25
+    grad_clip: float = 1.0
+    seed: int = 42
+    device: str = "cuda"
+    eval_every: int = 1
+    full_grid_eval: bool = True
+    metrics_out: Path | None = None
+
+
+class _CachedSample:
+    def __init__(
+        self,
+        spec: SampleSpec,
+        encoder: Encoder,
+        rng: np.random.Generator,
+        importance_fraction: float,
+        holdout_voxels_frac: float,
+        val_probes: int,
+    ):
+        self.name = spec.name
+        atoms_raw, total_rho = read_chgcar(spec.chgcar)
+        shape = total_rho.shape
+        if spec.sad_chgcar is not None:
+            sad_rho = read_reference_sad(spec.sad_chgcar, atoms_raw)
+            if sad_rho.shape != shape:
+                raise ValueError(
+                    f"SAD shape {sad_rho.shape} != CHGCAR shape {shape} for {spec.name}"
+                )
+        elif spec.potcar is not None:
+            sad_rho = compute_sad_from_potcar(atoms_raw, shape, spec.potcar)
+        else:
+            raise ValueError(f"Sample {spec.name} requires either sad_chgcar or potcar")
+
+        atoms = prepare_atoms(atoms_raw)
+        vol = abs(float(np.linalg.det(atoms.cell.array)))
+        nelect = float(total_rho.astype(np.float64).mean() * vol)
+        if not math.isfinite(nelect) or nelect <= 1e-6:
+            raise ValueError(f"Invalid electron count ({nelect}) in {spec.chgcar}")
+
+        delta = (total_rho - sad_rho).astype(np.float32)
+        if not np.isfinite(delta).all():
+            raise ValueError(f"Nonfinite deformation density in {spec.name}")
+
+        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder(atoms)
+        z, pos, edge, vec = build_graph_inputs(atoms, torch.device("cpu"))
+
+        self.atoms = atoms
+        self.shape = np.asarray(shape, dtype=int)
+        self.vol = vol
+        self.nelect = nelect
+        self.pct_scale = 100.0 * vol / nelect
+        self.delta_flat = delta.ravel()
+        self.n_grid = self.delta_flat.size
+        self.probes = ProbeGrid(atoms, shape)
+
+        # Store frozen EqV3 features on CPU to keep GPU memory low for large datasets.
+        self.x2 = x2.detach().cpu()
+        self.x4 = x4.detach().cpu()
+        self.x7 = x7.detach().cpu()
+        self.x2_odd = x2_odd.detach().cpu()
+        self.x4_odd = x4_odd.detach().cpu()
+        self.x7_odd = x7_odd.detach().cpu()
+        self.z = z
+        self.pos = pos
+        self.edge = edge
+        self.vec = vec
+
+        # Build train/val voxel index partitions and importance sampling CDF.
+        all_idx = np.arange(self.n_grid, dtype=np.int64)
+        if holdout_voxels_frac > 0.0:
+            n_val = max(1, min(val_probes, int(round(self.n_grid * holdout_voxels_frac))))
+            val_idx = np.sort(rng.choice(self.n_grid, size=n_val, replace=False))
+            mask = np.ones(self.n_grid, dtype=bool)
+            mask[val_idx] = False
+            train_idx = all_idx[mask]
+        else:
+            n_val = min(val_probes, self.n_grid)
+            val_idx = np.sort(rng.choice(self.n_grid, size=n_val, replace=False))
+            train_idx = all_idx
+
+        self.train_idx = train_idx
+        self.val_idx = val_idx
+
+        # Hybrid uniform + |delta_rho| importance distribution over train_idx.
+        abs_d = np.abs(self.delta_flat[train_idx]).astype(np.float64)
+        eps = float(abs_d.mean()) * 0.05 + 1e-8
+        imp = abs_d + eps
+        imp /= imp.sum()
+        unif = np.full(len(train_idx), 1.0 / len(train_idx), dtype=np.float64)
+        alpha = float(np.clip(importance_fraction, 0.0, 1.0))
+        probs = (1.0 - alpha) * unif + alpha * imp
+        probs /= probs.sum()
+        self.train_cdf = np.cumsum(probs)
+        self.train_cdf[-1] = 1.0
+
+        # Precompute fixed uniform validation probe pairs for fast epoch evaluation.
+        val_ijk = np.column_stack(np.unravel_index(self.val_idx, self.shape))
+        self.val_pairs = self.probes.neighbors(val_ijk)
+        self.val_target = torch.from_numpy(self.delta_flat[self.val_idx].copy())
+
+    def sample_train_probes(self, count: int, rng: np.random.Generator):
+        u = rng.random(count)
+        pos_in_train = np.searchsorted(self.train_cdf, u, side="right")
+        pos_in_train = np.clip(pos_in_train, 0, len(self.train_idx) - 1)
+        idx = self.train_idx[pos_in_train]
+        ijk = np.column_stack(np.unravel_index(idx, self.shape))
+        pairs = self.probes.neighbors(ijk)
+        target = torch.from_numpy(self.delta_flat[idx].copy())
+        return pairs, target
+
+    def graph_on(self, device):
+        return (
+            self.x2.to(device),
+            self.x4.to(device),
+            self.x7.to(device),
+            self.x2_odd.to(device),
+            self.x4_odd.to(device),
+            self.x7_odd.to(device),
+            self.z.to(device),
+            self.pos.to(device),
+            self.edge.to(device),
+            self.vec.to(device),
+        )
+
+
+def _forward_sample(sample: _CachedSample, bridge, decoder, pairs, device):
+    x2, x4, x7, x2_odd, x4_odd, x7_odd, z, pos, edge, vec = sample.graph_on(device)
+    hidden = bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+    coeff = decoder.coefficients(hidden, z, pos, edge, vec)
+    species = decoder.probe.z_net(nn.functional.one_hot(z, num_classes=100).float())
+    points, sites, vectors = (torch.as_tensor(v, device=device) for v in pairs)
+    return coeff, species, points, sites, vectors
+
+
+@torch.no_grad()
+def _eval_uniform_val(samples, bridge, decoder, device):
+    bridge.eval()
+    decoder.eval()
+    per_sample = {}
+    for s in samples:
+        coeff, species, pts, sites, vecs = _forward_sample(
+            s, bridge, decoder, s.val_pairs, device
+        )
+        pred = decoder.field(coeff, species, pts, sites, vecs, len(s.val_idx))
+        target = s.val_target.to(device)
+        err_pct = float((pred - target).abs().mean().item() * s.pct_scale)
+        per_sample[s.name] = err_pct
+    mean_pct = float(np.mean(list(per_sample.values())))
+    return mean_pct, per_sample
+
+
+@torch.no_grad()
+def _eval_full_grid(samples, bridge, decoder, device, chunk_size=4096):
+    bridge.eval()
+    decoder.eval()
+    per_sample = {}
+    for s in samples:
+        x2, x4, x7, x2_odd, x4_odd, x7_odd, z, pos, edge, vec = s.graph_on(device)
+        hidden = bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+        coeff = decoder.coefficients(hidden, z, pos, edge, vec)
+        species = decoder.probe.z_net(nn.functional.one_hot(z, num_classes=100).float())
+        abs_sum = 0.0
+        for start in range(0, s.n_grid, chunk_size):
+            stop = min(start + chunk_size, s.n_grid)
+            ijk = np.column_stack(np.unravel_index(np.arange(start, stop), s.shape))
+            pts, sites, vecs = (
+                torch.as_tensor(v, device=device) for v in s.probes.neighbors(ijk)
+            )
+            pred = decoder.field(coeff, species, pts, sites, vecs, stop - start).cpu().numpy()
+            abs_sum += float(np.abs(pred - s.delta_flat[start:stop]).sum())
+        per_sample[s.name] = float((abs_sum / s.n_grid) * s.pct_scale)
+    mean_pct = float(np.mean(list(per_sample.values())))
+    return mean_pct, per_sample
+
+
+def _split_specs(specs: list[SampleSpec], val_mode: str, val_fraction: float, rng):
+    explicit_train = [s for s in specs if s.split == "train"]
+    explicit_val = [s for s in specs if s.split == "val"]
+    auto = [s for s in specs if s.split == "auto"]
+
+    if explicit_val:
+        train_specs = explicit_train + auto
+        val_specs = explicit_val
+        if not train_specs:
+            raise ValueError("No training samples left after separating explicit val split")
+        return train_specs, val_specs, False
+
+    all_specs = explicit_train + auto
+    if not all_specs:
+        raise ValueError("No input samples supplied")
+
+    use_struct_split = (
+        val_mode == "structures"
+        or (val_mode == "auto" and len(all_specs) >= 5 and val_fraction > 0.0)
+    )
+    if use_struct_split and len(all_specs) >= 2:
+        n_val = max(1, min(len(all_specs) - 1, int(round(len(all_specs) * val_fraction))))
+        perm = rng.permutation(len(all_specs))
+        val_set = set(perm[:n_val].tolist())
+        train_specs = [s for i, s in enumerate(all_specs) if i not in val_set]
+        val_specs = [s for i, s in enumerate(all_specs) if i in val_set]
+        return train_specs, val_specs, False
+
+    return all_specs, [], True
+
+
+def finetune(config: FinetuneConfig):
+    """Run few-shot / domain fine-tuning and save the best checkpoint + metrics."""
+    if config.scope not in ("bridge", "joint", "decoder"):
+        raise ValueError(f"Unsupported scope: {config.scope!r}")
+
+    t0 = time.time()
+    device = torch.device(config.device)
+    torch.manual_seed(config.seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(config.seed)
+    rng = np.random.default_rng(config.seed)
+
+    train_specs, val_specs, voxel_holdout = _split_specs(
+        config.samples, config.val_mode, config.val_fraction, rng
+    )
+    print(
+        f"[pxd-finetune] scope={config.scope} train_structures={len(train_specs)} "
+        f"val_structures={len(val_specs)} voxel_holdout={voxel_holdout} device={device}",
+        flush=True,
+    )
+
+    # 1. Cache frozen EqV3 features once per structure, then release EqV3 memory.
+    t_cache = time.time()
+    encoder = Encoder(config.eqv3, device)
+    holdout_frac = config.val_fraction if voxel_holdout else 0.0
+    train_samples = [
+        _CachedSample(
+            s, encoder, rng, config.importance_fraction, holdout_frac, config.val_probes
+        )
+        for s in train_specs
+    ]
+    val_samples = (
+        train_samples
+        if voxel_holdout
+        else [
+            _CachedSample(s, encoder, rng, 0.0, 0.0, config.val_probes)
+            for s in val_specs
+        ]
+    )
+    del encoder
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    print(
+        f"[pxd-finetune] cached EqV3 features for {len(train_specs) + len(val_specs)} "
+        f"structure(s) in {time.time() - t_cache:.1f}s",
+        flush=True,
+    )
+
+    # 2. Load base v2.0.0 (or custom) bridge + decoder.
+    bridge, decoder, base_cfg, base_state = load_bridge_decoder(
+        weights=config.weights, device=device
+    )
+
+    # 3. Baseline evaluation before any gradient update.
+    pre_val_pct, pre_val_per = _eval_uniform_val(val_samples, bridge, decoder, device)
+    pre_full_pct = pre_full_per = None
+    total_val_voxels = sum(s.n_grid for s in val_samples)
+    do_full = config.full_grid_eval and not voxel_holdout and total_val_voxels <= 20_000_000
+    if do_full:
+        pre_full_pct, pre_full_per = _eval_full_grid(val_samples, bridge, decoder, device)
+        print(
+            f"[pxd-finetune] BEFORE: val_uniform={pre_val_pct:.4f}% | "
+            f"val_full_grid={pre_full_pct:.4f}%",
+            flush=True,
+        )
+    else:
+        print(f"[pxd-finetune] BEFORE: val_uniform={pre_val_pct:.4f}%", flush=True)
+
+    # 4. Configure trainable parameter groups and L2-SP anchor snapshot.
+    train_bridge = config.scope in ("bridge", "joint")
+    train_decoder = config.scope in ("decoder", "joint")
+    bridge.requires_grad_(train_bridge)
+    decoder.requires_grad_(train_decoder)
+
+    param_groups = []
+    if train_bridge:
+        param_groups.append(dict(params=list(bridge.parameters()), lr=config.lr))
+    if train_decoder:
+        dec_lr = config.decoder_lr if config.scope == "joint" else config.lr
+        param_groups.append(dict(params=list(decoder.parameters()), lr=dec_lr))
+
+    trainable_params = [p for g in param_groups for p in g["params"] if p.requires_grad]
+    n_trainable = sum(p.numel() for p in trainable_params)
+    anchor_ref = (
+        [p.detach().clone() for p in trainable_params]
+        if config.anchor_weight > 0.0
+        else None
+    )
+    print(f"[pxd-finetune] trainable_params={n_trainable:,}", flush=True)
+
+    steps_per_epoch = (
+        config.steps_per_epoch
+        if config.steps_per_epoch > 0
+        else len(train_samples) * max(1, config.passes_per_epoch)
+    )
+    total_steps = max(1, config.epochs * steps_per_epoch)
+    warmup_steps = min(max(1, total_steps // 10), 20)
+
+    opt = torch.optim.AdamW(param_groups, weight_decay=config.weight_decay)
+
+    def lr_lambda(step):
+        if step < warmup_steps:
+            return float(step + 1) / float(warmup_steps)
+        prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * prog))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
+
+    best_val = pre_val_pct
+    best_epoch = 0
+    best_bridge_sd = {k: v.detach().cpu().clone() for k, v in bridge.state_dict().items()}
+    best_decoder_sd = {k: v.detach().cpu().clone() for k, v in decoder.state_dict().items()}
+    history = [dict(epoch=0, train_loss=None, val_uniform_pct=pre_val_pct)]
+
+    # 5. Main fine-tuning loop.
+    for epoch in range(1, config.epochs + 1):
+        bridge.train(train_bridge)
+        decoder.train(train_decoder)
+        loss_sum = 0.0
+        l1_sum = 0.0
+
+        step_order = []
+        while len(step_order) < steps_per_epoch:
+            step_order.extend(rng.permutation(len(train_samples)).tolist())
+        step_order = step_order[:steps_per_epoch]
+
+        for s_idx in step_order:
+            sample = train_samples[s_idx]
+            pairs, target = sample.sample_train_probes(config.probes_per_step, rng)
+            target = target.to(device)
+
+            opt.zero_grad(set_to_none=True)
+            coeff, species, pts, sites, vecs = _forward_sample(
+                sample, bridge, decoder, pairs, device
+            )
+            pred = decoder.field(coeff, species, pts, sites, vecs, len(target))
+            diff = pred - target
+            l1_pct = diff.abs().mean() * sample.pct_scale
+            rmse_pct = (diff.square().mean() + 1e-12).sqrt() * sample.pct_scale
+            loss = l1_pct + config.rmse_weight * rmse_pct
+
+            if anchor_ref is not None:
+                anchor = sum(
+                    (p - p0).square().sum() for p, p0 in zip(trainable_params, anchor_ref)
+                )
+                loss = loss + config.anchor_weight * anchor
+
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(trainable_params, config.grad_clip)
+            opt.step()
+            sched.step()
+
+            loss_sum += float(loss.item())
+            l1_sum += float(l1_pct.item())
+
+        train_loss = loss_sum / steps_per_epoch
+        train_l1 = l1_sum / steps_per_epoch
+
+        if epoch % config.eval_every == 0 or epoch == config.epochs:
+            val_pct, _ = _eval_uniform_val(val_samples, bridge, decoder, device)
+            improved = val_pct < best_val
+            if improved:
+                best_val = val_pct
+                best_epoch = epoch
+                best_bridge_sd = {
+                    k: v.detach().cpu().clone() for k, v in bridge.state_dict().items()
+                }
+                best_decoder_sd = {
+                    k: v.detach().cpu().clone() for k, v in decoder.state_dict().items()
+                }
+            history.append(
+                dict(
+                    epoch=epoch,
+                    train_loss=train_loss,
+                    train_l1_pct=train_l1,
+                    val_uniform_pct=val_pct,
+                )
+            )
+            if epoch == 1 or epoch == config.epochs or epoch % max(1, config.epochs // 8) == 0 or improved:
+                mark = " *" if improved else ""
+                print(
+                    f"epoch {epoch:3d}/{config.epochs} | train_l1={train_l1:.4f}% "
+                    f"| val_uniform={val_pct:.4f}% (best={best_val:.4f}%){mark}",
+                    flush=True,
+                )
+
+    # 6. Restore best weights and optionally compute final exact full-grid val score.
+    bridge.load_state_dict(best_bridge_sd, strict=True)
+    decoder.load_state_dict(best_decoder_sd, strict=True)
+    post_val_pct, post_val_per = _eval_uniform_val(val_samples, bridge, decoder, device)
+    post_full_pct = post_full_per = None
+    if do_full:
+        post_full_pct, post_full_per = _eval_full_grid(val_samples, bridge, decoder, device)
+        print(
+            f"[pxd-finetune] AFTER (best ep={best_epoch}): val_uniform={post_val_pct:.4f}% | "
+            f"val_full_grid={post_full_pct:.4f}% (delta={post_full_pct - pre_full_pct:+.4f} pp)",
+            flush=True,
+        )
+    else:
+        print(
+            f"[pxd-finetune] AFTER (best ep={best_epoch}): val_uniform={post_val_pct:.4f}% "
+            f"(delta={post_val_pct - pre_val_pct:+.4f} pp)",
+            flush=True,
+        )
+
+    # 7. Save checkpoint compatible with `pxd-predict --weights`.
+    out_path = Path(config.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    ckpt = dict(
+        bridge=best_bridge_sd,
+        student=best_decoder_sd,
+        config=dict(base_cfg),
+        epoch=best_epoch,
+        val_error_pct=post_full_pct if post_full_pct is not None else post_val_pct,
+        finetune_info=dict(
+            pxd_bridge_version=__version__,
+            scope=config.scope,
+            base_weights=str(config.weights) if config.weights else "bundled_v2.0.0",
+            train_structures=[s.name for s in train_samples],
+            val_structures=[s.name for s in val_samples],
+            voxel_holdout=voxel_holdout,
+            epochs=config.epochs,
+            best_epoch=best_epoch,
+            pre_val_uniform_pct=pre_val_pct,
+            post_val_uniform_pct=post_val_pct,
+            pre_val_full_grid_pct=pre_full_pct,
+            post_val_full_grid_pct=post_full_pct,
+        ),
+    )
+    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+    torch.save(ckpt, tmp_path)
+    tmp_path.replace(out_path)
+
+    metrics = dict(
+        checkpoint=str(out_path),
+        elapsed_seconds=round(time.time() - t0, 2),
+        trainable_parameters=n_trainable,
+        scope=config.scope,
+        train_structures=[s.name for s in train_samples],
+        val_structures=[s.name for s in val_samples],
+        voxel_holdout=voxel_holdout,
+        best_epoch=best_epoch,
+        before=dict(
+            val_uniform_pct=pre_val_pct,
+            val_uniform_per_structure=pre_val_per,
+            val_full_grid_pct=pre_full_pct,
+            val_full_grid_per_structure=pre_full_per,
+        ),
+        after=dict(
+            val_uniform_pct=post_val_pct,
+            val_uniform_per_structure=post_val_per,
+            val_full_grid_pct=post_full_pct,
+            val_full_grid_per_structure=post_full_per,
+        ),
+        history=history,
+    )
+    metrics_path = (
+        Path(config.metrics_out)
+        if config.metrics_out is not None
+        else out_path.with_suffix(".metrics.json")
+    )
+    metrics_path.write_text(json.dumps(metrics, indent=2))
+    print(f"[pxd-finetune] saved weights -> {out_path} | metrics -> {metrics_path}", flush=True)
+    return metrics
+
+
+def _resolve_list(items, n, flag):
+    if not items:
+        return [None] * n
+    if len(items) == 1:
+        return [Path(items[0])] * n
+    if len(items) == n:
+        return [Path(p) for p in items]
+    raise ValueError(f"{flag} must have either 1 path (shared) or {n} paths (one per CHGCAR)")
+
+
+def _discover_data_dir(data_dir: Path) -> list[SampleSpec]:
+    data_dir = Path(data_dir)
+    candidates = [data_dir] + sorted(p for p in data_dir.iterdir() if p.is_dir())
+    specs = []
+    for d in candidates:
+        chg = next((d / name for name in ("CHGCAR", "CHGCAR.gz") if (d / name).is_file()), None)
+        if chg is None:
+            continue
+        sad = next(
+            (d / name for name in ("SAD.CHGCAR", "SAD.CHGCAR.gz") if (d / name).is_file()),
+            None,
+        )
+        pot = (d / "POTCAR") if (d / "POTCAR").is_file() else None
+        if sad is None and pot is None:
+            raise ValueError(f"Directory {d} has {chg.name} but neither SAD.CHGCAR(.gz) nor POTCAR")
+        specs.append(SampleSpec(name=d.name, chgcar=chg, sad_chgcar=sad, potcar=pot))
+    if not specs:
+        raise ValueError(f"No VASP CHGCAR(.gz) folders found under {data_dir}")
+    return specs
+
+
+def _load_manifest(manifest_path: Path) -> list[SampleSpec]:
+    manifest_path = Path(manifest_path)
+    base = manifest_path.parent
+    raw = json.loads(manifest_path.read_text())
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"Manifest {manifest_path} must be a non-empty JSON list")
+
+    def res(p):
+        if p is None:
+            return None
+        pp = Path(p)
+        return pp if pp.is_absolute() else (base / pp)
+
+    specs = []
+    for i, item in enumerate(raw):
+        chg = res(item["chgcar"])
+        specs.append(
+            SampleSpec(
+                name=str(item.get("name") or chg.parent.name or f"sample_{i}"),
+                chgcar=chg,
+                sad_chgcar=res(item.get("sad_chgcar")),
+                potcar=res(item.get("potcar")),
+                split=str(item.get("split", "auto")),
+            )
+        )
+    return specs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"PxD-Bridge {__version__}")
+    parser.add_argument("--eqv3", required=True, type=Path, help="Upstream omat24_gradient.pt")
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help="Optional starting PxD-Bridge checkpoint (.pt); defaults to bundled v2.0.0",
+    )
+    parser.add_argument(
+        "--output", "-o", required=True, type=Path, help="Output fine-tuned checkpoint (.pt)"
+    )
+
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument(
+        "--chgcar", nargs="+", type=Path, help="One or more training VASP CHGCAR(.gz) files"
+    )
+    src.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Directory containing VASP subfolders with CHGCAR(.gz) + POTCAR or SAD.CHGCAR(.gz)",
+    )
+    src.add_argument(
+        "--manifest",
+        type=Path,
+        help="JSON list of {chgcar, potcar|sad_chgcar, split?, name?}",
+    )
+
+    parser.add_argument(
+        "--sad-chgcar", nargs="+", type=Path, help="SAD.CHGCAR(.gz) matching --chgcar (1 or N)"
+    )
+    parser.add_argument(
+        "--potcar", nargs="+", type=Path, help="VASP PAW POTCAR matching --chgcar (1 or N)"
+    )
+    parser.add_argument(
+        "--val-chgcar", nargs="+", type=Path, help="Optional explicit validation CHGCAR(.gz) files"
+    )
+    parser.add_argument(
+        "--val-sad-chgcar", nargs="+", type=Path, help="Optional validation SAD.CHGCAR(.gz)"
+    )
+    parser.add_argument(
+        "--val-potcar", nargs="+", type=Path, help="Optional validation POTCAR (defaults to --potcar)"
+    )
+
+    parser.add_argument(
+        "--scope",
+        choices=["bridge", "joint", "decoder"],
+        default="bridge",
+        help="Trainable scope: bridge (default, 765k params), joint (2.83M), or decoder (2.07M)",
+    )
+    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--passes-per-epoch", type=int, default=4)
+    parser.add_argument("--probes", type=int, default=1024, help="Voxels sampled per step")
+    parser.add_argument("--val-probes", type=int, default=8192)
+    parser.add_argument("--importance-fraction", type=float, default=0.5)
+    parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--val-mode", choices=["auto", "structures", "voxels"], default="auto")
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--decoder-lr", type=float, default=1.5e-5)
+    parser.add_argument("--weight-decay", type=float, default=1e-4)
+    parser.add_argument(
+        "--anchor-weight",
+        type=float,
+        default=1e-4,
+        help="L2-SP anchor regularization toward base weights (0 disables)",
+    )
+    parser.add_argument("--rmse-weight", type=float, default=0.25)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    parser.add_argument("--no-full-eval", action="store_true")
+    parser.add_argument("--metrics-out", type=Path, default=None)
+    args = parser.parse_args()
+
+    if args.manifest is not None:
+        specs = _load_manifest(args.manifest)
+    elif args.data_dir is not None:
+        specs = _discover_data_dir(args.data_dir)
+    else:
+        n = len(args.chgcar)
+        sads = _resolve_list(args.sad_chgcar, n, "--sad-chgcar")
+        pots = _resolve_list(args.potcar, n, "--potcar")
+        if all(x is None for x in sads) and all(x is None for x in pots):
+            parser.error("With --chgcar, supply either --sad-chgcar or --potcar")
+        specs = [
+            SampleSpec(
+                name=f"{p.parent.name}/{p.name}" if n > 1 else p.parent.name or p.stem,
+                chgcar=p,
+                sad_chgcar=s,
+                potcar=pot,
+                split="train" if args.val_chgcar else "auto",
+            )
+            for p, s, pot in zip(args.chgcar, sads, pots)
+        ]
+
+    if args.val_chgcar:
+        nv = len(args.val_chgcar)
+        vsads = _resolve_list(args.val_sad_chgcar, nv, "--val-sad-chgcar")
+        vpot_src = args.val_potcar if args.val_potcar else (
+            args.potcar if (args.potcar and len(args.potcar) == 1) else None
+        )
+        vpots = _resolve_list(vpot_src, nv, "--val-potcar")
+        for p, s, pot in zip(args.val_chgcar, vsads, vpots):
+            specs.append(
+                SampleSpec(
+                    name=f"val/{p.parent.name}/{p.name}",
+                    chgcar=p,
+                    sad_chgcar=s,
+                    potcar=pot,
+                    split="val",
+                )
+            )
+
+    cfg = FinetuneConfig(
+        eqv3=args.eqv3,
+        output=args.output,
+        samples=specs,
+        weights=args.weights,
+        scope=args.scope,
+        epochs=args.epochs,
+        passes_per_epoch=args.passes_per_epoch,
+        probes_per_step=args.probes,
+        val_probes=args.val_probes,
+        importance_fraction=args.importance_fraction,
+        val_fraction=args.val_fraction,
+        val_mode=args.val_mode,
+        lr=args.lr,
+        decoder_lr=args.decoder_lr,
+        weight_decay=args.weight_decay,
+        anchor_weight=args.anchor_weight,
+        rmse_weight=args.rmse_weight,
+        seed=args.seed,
+        device=args.device,
+        full_grid_eval=not args.no_full_eval,
+        metrics_out=args.metrics_out,
+    )
+    finetune(cfg)
+
+
+if __name__ == "__main__":
+    main()

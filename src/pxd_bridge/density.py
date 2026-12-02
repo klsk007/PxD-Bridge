@@ -97,21 +97,80 @@ class ProbeGrid:
         return points[keep].copy(), atoms, vectors.copy()
 
 
-class Predictor:
-    def __init__(self, eqv3_checkpoint, device="cpu"):
-        self.device = torch.device(device)
-        verify_weights(WEIGHTS, MODEL_SHA256)
-        state = torch.load(WEIGHTS, map_location="cpu", weights_only=True)
-        cfg = state["config"]
-        self.encoder = Encoder(eqv3_checkpoint, self.device)
-        self.bridge = DualParityBridge(
-            width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
+def prepare_atoms(atoms):
+    """Validate and wrap an ASE Atoms object into the unit cell."""
+    if (
+        not len(atoms)
+        or not atoms.pbc.all()
+        or atoms.cell.rank != 3
+        or abs(np.linalg.det(atoms.cell)) < 1e-10
+    ):
+        raise ValueError(
+            "Supply a nonempty structure in a three-dimensional periodic cell"
         )
-        self.decoder = DensityDecoder()
-        self.bridge.load_state_dict(state["bridge"], strict=True)
-        self.decoder.load_state_dict(state["student"], strict=True)
-        self.bridge.to(self.device).eval().requires_grad_(False)
-        self.decoder.to(self.device).eval().requires_grad_(False)
+    if (
+        not np.isfinite(atoms.positions).all()
+        or not np.isfinite(atoms.cell.array).all()
+    ):
+        raise ValueError("Nonfinite atomic positions or cell")
+    if atoms.numbers.min() < 1 or atoms.numbers.max() >= 100:
+        raise ValueError(
+            "Atomic numbers must be in the decoder's 1–99 embedding range"
+        )
+    atoms = atoms.copy()
+    scaled = atoms.get_scaled_positions(wrap=False)
+    if (scaled < -1e-8).any() or (scaled >= 1 + 1e-8).any():
+        atoms.wrap(eps=0)
+    return atoms
+
+
+def build_graph_inputs(atoms, device):
+    """Build the 4 Å periodic neighbor graph tensors expected by bridge and decoder."""
+    indices, vectors = NeighborList(cutoff=4.0, full_list=True).compute(
+        points=atoms.positions, box=atoms.cell.array, periodic=True, quantities="PD"
+    )
+    edge = torch.as_tensor(indices.T.copy(), dtype=torch.long, device=device)
+    vec = torch.as_tensor(
+        vectors[:, [1, 2, 0]].copy(), dtype=torch.float32, device=device
+    )
+    z = torch.as_tensor(atoms.numbers.copy(), dtype=torch.long, device=device)
+    pos = torch.as_tensor(atoms.positions, dtype=torch.float32, device=device)
+    return z, pos, edge, vec
+
+
+def load_bridge_decoder(weights=None, device="cpu"):
+    """Load DualParityBridge and DensityDecoder from bundled v2.0.0 or a custom checkpoint."""
+    device = torch.device(device)
+    if weights is None:
+        verify_weights(WEIGHTS, MODEL_SHA256)
+        ckpt_path = WEIGHTS
+    else:
+        ckpt_path = Path(weights)
+    state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    for key in ("bridge", "student", "config"):
+        if key not in state:
+            raise ValueError(f"Checkpoint {ckpt_path} is missing required key '{key}'")
+    cfg = state["config"]
+    bridge = DualParityBridge(
+        width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
+    )
+    decoder = DensityDecoder()
+    bridge.load_state_dict(state["bridge"], strict=True)
+    decoder.load_state_dict(state["student"], strict=True)
+    bridge.to(device)
+    decoder.to(device)
+    return bridge, decoder, cfg, state
+
+
+class Predictor:
+    def __init__(self, eqv3_checkpoint, device="cpu", weights=None):
+        self.device = torch.device(device)
+        self.encoder = Encoder(eqv3_checkpoint, self.device)
+        self.bridge, self.decoder, self.config, _ = load_bridge_decoder(
+            weights=weights, device=self.device
+        )
+        self.bridge.eval().requires_grad_(False)
+        self.decoder.eval().requires_grad_(False)
 
     @torch.no_grad()
     def predict(self, atoms, shape, chunk_size=2048):
@@ -125,38 +184,9 @@ class Predictor:
             raise ValueError(
                 "Supply three positive integer grid dimensions and a positive chunk size"
             )
-        if (
-            not len(atoms)
-            or not atoms.pbc.all()
-            or atoms.cell.rank != 3
-            or abs(np.linalg.det(atoms.cell)) < 1e-10
-        ):
-            raise ValueError(
-                "Supply a nonempty structure in a three-dimensional periodic cell"
-            )
-        if (
-            not np.isfinite(atoms.positions).all()
-            or not np.isfinite(atoms.cell.array).all()
-        ):
-            raise ValueError("Nonfinite atomic positions or cell")
-        if atoms.numbers.min() < 1 or atoms.numbers.max() >= 100:
-            raise ValueError(
-                "Atomic numbers must be in the decoder's 1–99 embedding range"
-            )
-        atoms = atoms.copy()
-        scaled = atoms.get_scaled_positions(wrap=False)
-        if (scaled < -1e-8).any() or (scaled >= 1 + 1e-8).any():
-            atoms.wrap(eps=0)
+        atoms = prepare_atoms(atoms)
         (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self.encoder(atoms)
-        indices, vectors = NeighborList(cutoff=4.0, full_list=True).compute(
-            points=atoms.positions, box=atoms.cell.array, periodic=True, quantities="PD"
-        )
-        edge = torch.as_tensor(indices.T.copy(), dtype=torch.long, device=self.device)
-        vec = torch.as_tensor(
-            vectors[:, [1, 2, 0]].copy(), dtype=torch.float32, device=self.device
-        )
-        z = torch.as_tensor(atoms.numbers.copy(), dtype=torch.long, device=self.device)
-        pos = torch.as_tensor(atoms.positions, dtype=torch.float32, device=self.device)
+        z, pos, edge, vec = build_graph_inputs(atoms, self.device)
         hidden = self.bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
         coeff = self.decoder.coefficients(hidden, z, pos, edge, vec)
         species = self.decoder.probe.z_net(

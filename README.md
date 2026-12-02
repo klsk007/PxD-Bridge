@@ -1,10 +1,16 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.0.0
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.1.0
 
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
-Version **2.0.0** introduces a redesigned dual-parity $O(3)$-equivariant bridge (`DualParityBridge`) that outperforms both `v1.0.0` and the `EdenGNN-Uni` teacher across all locked zero-calibration benchmarks—including static total density on unstrained bulk crystals, strained crystals, strain-induced charge redistribution (both tension and compression), and held-out MoS₂ nanotubes.
+Version **2.1.0** adds few-shot and domain **fine-tuning** (`pxd-finetune`), automatic VASP PAW SAD generation from `POTCAR`, and custom checkpoint inference (`pxd-predict --weights`), built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.0.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.0.0) includes an installable Python wheel and the trained weights for the dual-parity bridge and student decoder. Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.0) includes an installable Python wheel (`pxd-predict` + `pxd-finetune`) and the pretrained `v2.0.0` dual-parity bridge and student decoder weights. Supply the original EqV3 OMat-G encoder checkpoint separately.
+
+## What's new in v2.1.0
+
+- **`pxd-finetune` CLI and Python API (`pxd_bridge.finetune`)**: Few-shot and domain adaptation on user VASP `CHGCAR` / `CHGCAR.gz` files while keeping EqV3 OMat-G frozen (one-shot EqV3 feature caching, hybrid uniform + $|\Delta\rho|$-importance voxel sampling, L2-SP anchor regularization toward `v2.0.0`, and `--scope bridge | joint | decoder`).
+- **Built-in VASP PAW SAD (`pxd_bridge.sad`)**: Automatically computes exact reciprocal-space PAW atomic superposition densities directly from single- or multi-species VASP `POTCAR` files (`--potcar`), alongside explicit `--sad-chgcar` support.
+- **Custom weights & POTCAR inference**: `pxd-predict` and `Predictor` now accept `--weights custom.pt` and `--potcar POTCAR` (in addition to `--sad-chgcar`).
 
 ## What changed in v2.0.0
 
@@ -107,13 +113,46 @@ python examples/check_prediction.py si.npz
 
 The example is a two-atom Si primitive cell with one lattice vector stretched by 2%. The check compares probe values against the original research implementation. In a CPU comparison over all 1,728 grid points of Si, the maximum absolute difference between the packaged wheel and the research implementation was $5.2\times 10^{-8}$ electrons/Å³.
 
-For a total pseudo-density, pass a **superposition of atomic densities** (SAD) for the same cell, atomic coordinates, species order, PAW choices and FFT grid. The grid dimensions can be read from this file.
+For a total pseudo-density, pass either a precomputed **superposition of atomic densities** (`--sad-chgcar SAD.CHGCAR`) or a VASP PAW `POTCAR` (`--potcar POTCAR` with `--grid`) so `pxd-predict` computes the matched PAW SAD automatically:
 
 ```bash
 pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --sad-chgcar SAD.CHGCAR
+# or directly from a VASP POTCAR:
+pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --potcar POTCAR --grid 48 48 48
+# or using fine-tuned weights:
+pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --weights finetuned.pt --potcar POTCAR --grid 48 48 48
 ```
 
-Both fields have units of electrons/Å³ and are indexed as `[i,j,k]` at fractional coordinates `(i/Nx,j/Ny,k/Nz)`. The output always contains `deformation_density`. Supplying a SAD also writes `pseudo_density = SAD + deformation_density`. Each geometry needs its own atomic reference. The electronic observable is the spin-summed VASP pseudo-valence density. No new self-consistent calculation is used by the predictor.
+Both fields have units of electrons/Å³ and are indexed as `[i,j,k]` at fractional coordinates `(i/Nx,j/Ny,k/Nz)`. The output always contains `deformation_density`. Supplying `--sad-chgcar` or `--potcar` also writes `pseudo_density = SAD + deformation_density`. Each geometry needs its own atomic reference. The electronic observable is the spin-summed VASP pseudo-valence density. No new self-consistent calculation is used by the predictor.
+
+## Fine-tuning on custom VASP densities
+
+Use `pxd-finetune` to adapt `PxD-Bridge` to new chemistries, surfaces/interfaces, functionals, or PAW variants using as few as 1–20 VASP `CHGCAR` / `CHGCAR.gz` snapshots. The EqV3 OMat-G encoder stays frozen and its dual-parity features are cached once per structure before optimization, keeping peak memory low (< 3 GB) and runtime to ~0.5–2 minutes on a single GPU.
+
+```bash
+# 1-shot or few-shot bridge fine-tuning (764,656 trainable params; recommended for 1–10 structures)
+pxd-finetune \
+  --eqv3 omat24_gradient.pt \
+  --chgcar ref/CHGCAR.gz \
+  --potcar ref/POTCAR \
+  --val-chgcar pert/CHGCAR.gz \
+  --val-potcar pert/POTCAR \
+  --scope bridge --epochs 30 --device cuda \
+  -o finetuned_bridge.pt
+
+# Multi-structure joint fine-tuning (2,829,951 params) from a folder of VASP runs or JSON manifest
+pxd-finetune \
+  --eqv3 omat24_gradient.pt \
+  --data-dir ./vasp_runs \
+  --scope joint --epochs 25 --lr 1e-4 --decoder-lr 1.5e-5 --device cuda \
+  -o finetuned_joint.pt
+```
+
+- **Input options**: `--chgcar` (1 or more files paired with `--potcar` or `--sad-chgcar`), `--data-dir` (subfolders containing `CHGCAR(.gz)` + `POTCAR` or `SAD.CHGCAR(.gz)`), or `--manifest dataset.json` (`[{"chgcar": ..., "potcar": ..., "split": "train"|"val"}]`).
+- **Trainable scopes**: `--scope bridge` (default, 764,656 params), `--scope joint` (2,829,951 params, bridge + low-LR decoder), or `--scope decoder` (2,065,295 params). L2-SP anchor regularization (`--anchor-weight 1e-4`) and hybrid uniform + $|\Delta\rho|$-importance voxel sampling (`--importance-fraction 0.5`) prevent overfitting on small datasets and vacuum cells.
+- **Verified GPU sanity benchmarks** (unseen perturbed geometries from the extended blind set):
+  - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8844%** (`-1.5930 pp`, `-45.8%` relative; `pxd-predict --weights` parity diff `4×10⁻⁵ pp`).
+  - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, 114 s on 1 L40): mean $E_\rho$ dropped from **3.3715%** to **1.5886%** (`-1.7829 pp`, `-52.9%` relative).
 
 ## Checkpoint identity and credit
 

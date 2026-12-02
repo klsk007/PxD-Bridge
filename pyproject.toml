@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 pxd-predict = "pxd_bridge.cli:main"
+pxd-finetune = "pxd_bridge.finetune:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
