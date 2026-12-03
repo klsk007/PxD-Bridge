@@ -4,7 +4,7 @@ PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic material
 
 Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT `DFT-1544` checkpoint. Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoints (**`DFT-1584`** [recommended, `v2.1.1`, all 87/87 elements] and `DFT-1544`). Supply the original EqV3 OMat-G encoder checkpoint separately.
 
 ## What's new in v2.1.x
 
@@ -154,40 +154,39 @@ pxd-finetune \
   - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8263%** (`-1.6511 pp`, `-47.5%` relative; improved over `v2.1.0`'s `1.8844%`).
   - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, auto `grad_accum=6`, 1 L40): mean $E_\rho$ dropped monotonically from **3.3715%** to **1.5284%** (`-1.8431 pp`, `-54.7%` relative; improved over `v2.1.0`'s `1.5886%`), with unseen-element (`W`) embeddings preserved bitwise identically.
 
-## Optional DFT-1544 fine-tuned checkpoint
+## Optional real-DFT fine-tuned checkpoints (`DFT-1584` & `DFT-1544`)
 
-Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 bulk crystals with zero DFT density labels), the [v2.1.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.0) provides an optional real-DFT fine-tuned checkpoint **`DFT-1544`** (`pxd-bridge-eqv3-edengnn-dft1544.pt`). Starting from the bundled `v2.0.0` weights, `DFT-1544` updates the bridge and decoder (`--scope joint`, 8 epochs, EqV3 OMat-G frozen) using **1,544 archived nonmagnetic PAW-PBE VASP `CHGCAR` grids** spanning **86 elements** (disjoint by both Materials Project ID and geometry from `bulk965`, `strain100`, `periodic578`, and the four MoS₂ nanotubes).
+Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 bulk crystals with zero DFT density labels), the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) provides two optional real-DFT fine-tuned checkpoints starting from the bundled `v2.0.0` weights (EqV3 OMat-G frozen, `--scope joint`):
 
-| Zero-calibration benchmark | Observable | EdenGNN-Uni | Teacher-only PxD-Bridge | **DFT-1544** | DFT-1544 wins vs. teacher-only | DFT-1544 wins vs. Eden |
-|---|---|---:|---:|---:|---:|---:|
-| **Full `bulk1000` (1,000 crystals, zero exclusions)** | Total density $E_\rho$ | 1.2309% | 1.2253% | **1.1384%** | **750 / 1,000** (`-0.0869 pp`) | **680 / 1,000** |
-| — 965 non-W bulk crystals | Total density $E_\rho$ | 1.2463% | 1.2407% | **1.1524%** | **725 / 965** | 659 / 965 |
-| — **35 W-containing crystals (zero-shot unseen W)** | Total density $E_\rho$ | 0.8087% | 0.7994% | **0.7511%** | **25 / 35** (`-0.0484 pp`, CI `[-0.091, -0.008]`) | **21 / 35** (`-0.0576 pp`) |
-| **`strain100` (100 pairs)** | Unstrained total density $E_\rho(0)$ | 1.1433% | 1.0483% | **0.9172%** | **74 / 100** | 75 / 100 |
-| | Strained total density $E_\rho(u)$ | 1.4017% | 1.2341% | **1.0582%** | **82 / 100** | 85 / 100 |
-| | Charge redistribution $E_{\Delta,N_e}$ | 0.7390% | 0.5937% | **0.5006%** | **93 / 100** | 90 / 100 |
-| — Tension (50 pairs) | $E_{\Delta,N_e}$ | 0.7259% | 0.5832% | **0.4768%** | **47 / 50** | 44 / 50 |
-| — Compression (50 pairs) | $E_{\Delta,N_e}$ | 0.7521% | 0.6042% | **0.5243%** | **46 / 50** | 46 / 50 |
-| **Extended 578 pairs (79 elements)** | Unperturbed total density $E_\rho(0)$ | 0.6845% | 0.6755% | **0.5713%** | **442 / 578** (`-0.1043 pp`) | 411 / 578 |
-| | Perturbed total density $E_\rho(u)$ | 0.8352% | 0.7726% | **0.6340%** | **499 / 578** (`-0.1386 pp`) | 506 / 578 |
-| | Charge redistribution $E_{\Delta,N_e}$ | 0.4652% | 0.3829% | **0.3049%** | **560 / 578** (`96.9%`, `-20.4%` rel.) | **567 / 578** (`98.1%`) |
-| | Relative redistribution $E_{\Delta,\mathrm{rel}}$ | 5.6462% | 4.6957% | **3.7503%** | **560 / 578** (`-0.9454 pp`) | **567 / 578** |
-| — Lattice strain (290 pairs) | $E_{\Delta,N_e}$ | 0.3938% | 0.3338% | **0.2645%** | **278 / 290** (`95.9%`) | **282 / 290** |
-| — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | **0.3456%** | **282 / 288** (`97.9%`) | **285 / 288** |
-| **Four MoS₂ nanotubes** | Total density $E_\rho$ | 1.0408% | **0.9849%** | 1.1428% | 0 / 4 | 1 / 4 |
+- **`DFT-1584` (recommended, `pxd-bridge-eqv3-edengnn-dft1584.pt`)**: fine-tuned with the **`v2.1.1`** unbiased optimizer (`grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs) on **1,584 archived nonmagnetic PAW-PBE VASP `CHGCAR` grids** (1,544 non-W + 40 W crystals) covering **all 87 / 87** EdenGNN training elements (disjoint by MP ID and geometry from all blind test sets).
+- **`DFT-1544` (`pxd-bridge-eqv3-edengnn-dft1544.pt`)**: earlier `v2.1.0` run on the 1,544 non-W crystals (86 elements, 8 epochs), retained for transparent comparison.
 
-Notably, even though `DFT-1544`'s 1,544 fine-tuning structures contain **zero tungsten (W) atoms**, it generalizes zero-shot to all 35 held-out W-containing crystals in `blind1000` (using the exact matched `PAW_PBE W_pv 06Sep2000` potential, max SAD electron-count mismatch $9.0\times 10^{-6}\,e$), cutting mean error from `0.7994%` (teacher-only) and `0.8087%` (`EdenGNN-Uni`, which trained on W) down to **`0.7511%`** (median `0.6648%`, 25/35 wins vs. teacher-only). Across the complete, zero-exclusion `bulk1000` set (all 1,000 crystals, 89/89 PAW variants), even teacher-only `v2.0.0` (`1.2253%`) statistically significantly outperforms `EdenGNN-Uni` (`1.2309%`, 95% CI `[-0.0113, -0.0003]`), `v1.0.0` (`1.2718%`, 808/1,000), and frozen random-init EqV3 (`1.3178%`, 906/1,000).
+| Zero-calibration benchmark | Observable | EdenGNN-Uni | Teacher-only (`v2.0.0`) | `DFT-1544` (`v2.1.0`) | **`DFT-1584` (`v2.1.1`)** | `DFT-1584` wins vs. `v2.0.0` | `DFT-1584` wins vs. `DFT-1544` | `DFT-1584` wins vs. Eden |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Full `bulk1000` (1,000, zero exclusions)** | Total density $E_\rho$ | 1.2309% | 1.2253% | 1.1384% | **1.1107%** | **899 / 1,000** (`-0.1146 pp`) | **762 / 1,000** (`-0.0277 pp`) | **804 / 1,000** |
+| — 965 non-W bulk crystals | Total density $E_\rho$ | 1.2463% | 1.2407% | 1.1524% | **1.1246%** | **872 / 965** | **741 / 965** | **780 / 965** |
+| — **35 W-containing crystals** | Total density $E_\rho$ | 0.8087% | 0.7994% | 0.7511% | **0.7272%** | **27 / 35** (`-0.0722 pp`) | **21 / 35** (`-0.0239 pp`) | **24 / 35** |
+| **`strain100` (100 pairs)** | Unstrained $E_\rho(0)$ | 1.1433% | 1.0483% | 0.9172% | **0.9067%** | 72 / 100 | 54 / 100 | 73 / 100 |
+| | Strained $E_\rho(u)$ | 1.4017% | 1.2341% | 1.0582% | **1.0405%** | **83 / 100** | 52 / 100 | **89 / 100** |
+| | Redistribution $E_{\Delta,N_e}$ | 0.7390% | 0.5937% | 0.5006% | **0.4960%** | **93 / 100** | 54 / 100 | **90 / 100** |
+| **Extended 578 pairs (79 elements)** | Unperturbed $E_\rho(0)$ | 0.6845% | 0.6755% | 0.5713% | **0.5417%** | **516 / 578** (`89.3%`) | **436 / 578** (`-0.0296 pp`) | **459 / 578** |
+| | Perturbed $E_\rho(u)$ | 0.8352% | 0.7726% | 0.6340% | **0.6057%** | **543 / 578** (`93.9%`) | **431 / 578** (`-0.0283 pp`) | **526 / 578** |
+| | **Redistribution $E_{\Delta,N_e}$** | 0.4652% | 0.3829% | 0.3049% | **0.3006%** | **566 / 578** (`97.9%`) | **349 / 578** (`-0.0042 pp`) | **572 / 578** (`99.0%`) |
+| | Relative $E_{\Delta,\mathrm{rel}}$ | 5.6462% | 4.6957% | 3.7503% | **3.6975%** | **566 / 578** | **349 / 578** | **572 / 578** |
+| — Lattice strain (290 pairs) | $E_{\Delta,N_e}$ | 0.3938% | 0.3338% | 0.2645% | **0.2607%** | **282 / 290** (`97.2%`) | **167 / 290** | **285 / 290** (`147/147` comp.) |
+| — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | 0.3456% | **0.3409%** | **284 / 288** (`98.6%`) | **182 / 288** | **287 / 288** (`99.7%`) |
+| **Four MoS₂ nanotubes** | **Total density $E_\rho$** | 1.0408% | 0.9849% | 1.1428% | **0.9731%** | **3 / 4** (`-0.0118 pp`) | **4 / 4** (`-0.1697 pp`) | **4 / 4** (`100%`) |
 
-Grouped by chemical element across the 578 pairs, `DFT-1544` lowers mean charge-redistribution error on **all 79 / 79 elements** compared with the teacher-only checkpoint. On the four vacuum-embedded MoS₂ nanotubes, however, the teacher-only checkpoint remains more accurate at every diameter (`0.9849%` vs. `1.1428%`), reflecting domain specialization of `DFT-1544` to dense bulk grids—which is why both checkpoints are provided side by side.
+With the `v2.1.1` unbiased fine-tuning fixes and 40 added W structures, **`DFT-1584` achieves a clean sweep across every single blind benchmark**—eliminating `DFT-1544`'s degradation on vacuum-embedded MoS₂ nanotubes (`1.1428%` → **`0.9731%`**, surpassing even teacher-only `v2.0.0`'s `0.9849%`), cutting `bulk1000` error to **`1.1107%`** (`899/1,000` vs. teacher-only, `762/1,000` vs. `DFT-1544`), lowering the 35 held-out W crystals to **`0.7272%`** (median `0.6254%`), breaking below `0.50%` on `strain100` (`0.4960%`), and winning **99.0% (572 / 578)** against `EdenGNN-Uni` on `periodic578` charge redistribution (**79 / 79** elements better than teacher-only, **58 / 79** better than `DFT-1544`).
 
-Full per-structure, per-pair, paired confidence-interval, and per-element archives are in [bulk1000_scores.csv](benchmarks/bulk1000_scores.csv), [bulk1000_summary.json](benchmarks/bulk1000_summary.json), [bulk_w35_scores.csv](benchmarks/bulk_w35_scores.csv), [comparison.csv](benchmarks/dft1544/comparison.csv), [per_structure.csv](benchmarks/dft1544/per_structure.csv), [periodic578_comparison.csv](benchmarks/dft1544/periodic578_comparison.csv), [periodic578_per_pair.csv](benchmarks/dft1544/periodic578_per_pair.csv), and [periodic578_by_element.csv](benchmarks/dft1544/periodic578_by_element.csv).
+Full per-structure, per-pair, and per-element archives are in [`benchmarks/dft1584/`](benchmarks/dft1584) ([bulk1000_scores.csv](benchmarks/dft1584/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1584/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1584/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1584/periodic578_by_element.csv), [tubes.json](benchmarks/dft1584/tubes.json), [summary.json](benchmarks/dft1584/summary.json)) alongside [`benchmarks/dft1544/`](benchmarks/dft1544).
 
-To run inference with `DFT-1544` after downloading `pxd-bridge-eqv3-edengnn-dft1544.pt` from the [v2.1.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.0):
+To run inference with `DFT-1584` after downloading `pxd-bridge-eqv3-edengnn-dft1584.pt` from the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1):
 
 ```bash
 pxd-predict POSCAR prediction.npz \
   --eqv3 omat24_gradient.pt \
-  --weights pxd-bridge-eqv3-edengnn-dft1544.pt \
+  --weights pxd-bridge-eqv3-edengnn-dft1584.pt \
   --potcar POTCAR --grid 48 48 48
 ```
 
@@ -196,6 +195,7 @@ pxd-predict POSCAR prediction.npz \
 | Artifact | SHA-256 |
 |---|---|
 | Included v2.0.0 teacher-only dual-parity bridge and decoder | `10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45` |
+| Optional DFT-1584 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1584.pt`, recommended) | `8982779ad150f016d64e99a3a89a92a6df83019cc5f386bce3e7f33d0cbdf1c0` |
 | Optional DFT-1544 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1544.pt`) | `2c73c3da2a32fea35930024951992b561d24cc4f00c535f79d3526ed89b23489` |
 | Frozen EqV3 OMat-G encoder | `1c4b9139c1a14094ed724c3addd584ce07afaf0032e1ec77490d2c60ed8b8a2b` |
 | EdenGNN-Uni VASP pseudo-density teacher used in training | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
