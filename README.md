@@ -204,6 +204,14 @@ pxd-predict POSCAR prediction.npz \
 
 Please credit the upstream [EquiformerV3 paper](https://arxiv.org/abs/2604.09130) and [EdenGNN paper](https://doi.org/10.1038/s42256-026-01326-5). The student decoder derives from the [EdenGNN-Uni VASP pseudo-density weights and configuration](https://huggingface.co/TrueSavage/EdenGNN/tree/99750f854c9fa93c81f180e17749ea37e38ac307/mp/vasp).
 
+## Acknowledgments
+
+We are deeply grateful to the **EdenGNN team** for their extraordinary commitment to open science: they openly released nearly every detail of their work—including the pretrained universal VASP pseudo-density weights (`EdenGNN-Uni`), model architecture and configurations, pseudopotential specifications (`pseudo.json`), evaluation protocols, and code under the MIT License—which made building, verifying, and extending PxD-Bridge possible. We also thank the **EquiformerV3** and **FAIR Chemistry** teams for releasing the EqV3 OMat-G universal interatomic potential.
+
+## Contact
+
+- **Xin Chen** — [xin.chen@iat.cn](mailto:xin.chen@iat.cn)
+
 ## License
 
 PxD-Bridge code and the released bridge/decoder checkpoints (`v2.0.0`, `DFT-1584`, `DFT-1544`) are released under the [MIT License](LICENSE). The accompanying upstream EdenGNN notice is preserved in [licenses/EdenGNN-MIT.txt](licenses/EdenGNN-MIT.txt). The separately supplied EquiformerV3 OMat-G encoder checkpoint remains subject to its upstream license terms.

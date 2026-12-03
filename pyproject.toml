@@ -7,6 +7,7 @@ name = "pxd-bridge"
 dynamic = ["version"]
 description = "Predict periodic electron densities with an EqV3 OMat-G encoder and an EdenGNN-Uni decoder"
 readme = "README.md"
+authors = [{name = "Xin Chen", email = "xin.chen@iat.cn"}]
 license = "MIT"
 license-files = ["LICENSE", "licenses/EdenGNN-MIT.txt"]
 requires-python = ">=3.10"
