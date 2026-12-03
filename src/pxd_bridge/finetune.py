@@ -54,9 +54,11 @@ class FinetuneConfig:
     val_mode: str = "auto"  # "auto", "structures", or "voxels"
     lr: float = 1e-4
     decoder_lr: float = 1.5e-5
-    weight_decay: float = 1e-4
-    anchor_weight: float = 1e-4
+    weight_decay: float = 0.0
+    anchor_weight: float = 1e-2
     rmse_weight: float = 0.25
+    neutrality_weight: float = 0.1
+    grad_accum: int = 0  # 0 -> auto min(8, len(train_samples))
     grad_clip: float = 1.0
     seed: int = 42
     device: str = "cuda"
@@ -139,17 +141,22 @@ class _CachedSample:
         self.train_idx = train_idx
         self.val_idx = val_idx
 
-        # Hybrid uniform + |delta_rho| importance distribution over train_idx.
+        # Importance distribution over train_idx for unbiased stratified sampling.
+        # Half (1 - alpha) of probes are drawn uniformly; half (alpha) are drawn from imp_probs
+        # with clipped Horvitz-Thompson inverse-propensity weights so the field loss remains an
+        # unbiased estimator of the full-grid integral (preserving 3-4 Å tails and vacuum).
         abs_d = np.abs(self.delta_flat[train_idx]).astype(np.float64)
         eps = float(abs_d.mean()) * 0.05 + 1e-8
         imp = abs_d + eps
         imp /= imp.sum()
-        unif = np.full(len(train_idx), 1.0 / len(train_idx), dtype=np.float64)
-        alpha = float(np.clip(importance_fraction, 0.0, 1.0))
-        probs = (1.0 - alpha) * unif + alpha * imp
-        probs /= probs.sum()
-        self.train_cdf = np.cumsum(probs)
-        self.train_cdf[-1] = 1.0
+        self.importance_fraction = float(np.clip(importance_fraction, 0.0, 1.0))
+        self.imp_probs = imp
+        self.imp_cdf = np.cumsum(imp)
+        self.imp_cdf[-1] = 1.0
+        # Precompute clipped importance weights (1 / (M * p_i)) for fast lookup.
+        self.imp_weights = np.clip(
+            1.0 / (len(train_idx) * imp), 0.1, 5.0
+        ).astype(np.float32)
 
         # Precompute fixed uniform validation probe pairs for fast epoch evaluation.
         val_ijk = np.column_stack(np.unravel_index(self.val_idx, self.shape))
@@ -157,14 +164,30 @@ class _CachedSample:
         self.val_target = torch.from_numpy(self.delta_flat[self.val_idx].copy())
 
     def sample_train_probes(self, count: int, rng: np.random.Generator):
-        u = rng.random(count)
-        pos_in_train = np.searchsorted(self.train_cdf, u, side="right")
-        pos_in_train = np.clip(pos_in_train, 0, len(self.train_idx) - 1)
-        idx = self.train_idx[pos_in_train]
+        n_imp = int(round(count * self.importance_fraction))
+        n_unif = count - n_imp
+        idx_parts = []
+        if n_unif > 0:
+            u_pos = rng.integers(0, len(self.train_idx), size=n_unif)
+            idx_parts.append(self.train_idx[u_pos])
+        if n_imp > 0:
+            u = rng.random(n_imp)
+            i_pos = np.clip(
+                np.searchsorted(self.imp_cdf, u, side="right"),
+                0,
+                len(self.train_idx) - 1,
+            )
+            idx_parts.append(self.train_idx[i_pos])
+            imp_w = self.imp_weights[i_pos]
+            imp_w = imp_w / max(float(imp_w.mean()), 1e-8)
+        else:
+            imp_w = np.empty(0, dtype=np.float32)
+
+        idx = np.concatenate(idx_parts, axis=0)
         ijk = np.column_stack(np.unravel_index(idx, self.shape))
         pairs = self.probes.neighbors(ijk)
         target = torch.from_numpy(self.delta_flat[idx].copy())
-        return pairs, target
+        return pairs, target, n_unif, torch.from_numpy(imp_w.copy())
 
     def graph_on(self, device):
         return (
@@ -345,27 +368,39 @@ def finetune(config: FinetuneConfig):
 
     trainable_params = [p for g in param_groups for p in g["params"] if p.requires_grad]
     n_trainable = sum(p.numel() for p in trainable_params)
-    anchor_ref = (
-        [p.detach().clone() for p in trainable_params]
+    anchor_ref_groups = (
+        [[p.detach().clone() for p in g["params"]] for g in param_groups]
         if config.anchor_weight > 0.0
         else None
     )
-    print(f"[pxd-finetune] trainable_params={n_trainable:,}", flush=True)
 
     steps_per_epoch = (
         config.steps_per_epoch
         if config.steps_per_epoch > 0
         else len(train_samples) * max(1, config.passes_per_epoch)
     )
-    total_steps = max(1, config.epochs * steps_per_epoch)
-    warmup_steps = min(max(1, total_steps // 10), 20)
+    grad_accum = (
+        max(1, config.grad_accum)
+        if config.grad_accum > 0
+        else min(8, max(1, len(train_samples)))
+    )
+    opt_steps_per_epoch = math.ceil(steps_per_epoch / grad_accum)
+    total_opt_steps = max(1, config.epochs * opt_steps_per_epoch)
+    warmup_steps = min(max(1, total_opt_steps // 10), 20)
+    print(
+        f"[pxd-finetune] trainable_params={n_trainable:,} grad_accum={grad_accum} "
+        f"opt_steps/ep={opt_steps_per_epoch}",
+        flush=True,
+    )
 
+    # Decoupled weight decay toward zero is 0 by default; pretrained anchoring is applied
+    # toward theta_0 via decoupled L2-SP after each optimizer step.
     opt = torch.optim.AdamW(param_groups, weight_decay=config.weight_decay)
 
     def lr_lambda(step):
         if step < warmup_steps:
             return float(step + 1) / float(warmup_steps)
-        prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+        prog = float(step - warmup_steps) / float(max(1, total_opt_steps - warmup_steps))
         return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * prog))
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
@@ -376,7 +411,7 @@ def finetune(config: FinetuneConfig):
     best_decoder_sd = {k: v.detach().cpu().clone() for k, v in decoder.state_dict().items()}
     history = [dict(epoch=0, train_loss=None, val_uniform_pct=pre_val_pct)]
 
-    # 5. Main fine-tuning loop.
+    # 5. Main fine-tuning loop with mini-batch gradient accumulation & decoupled L2-SP.
     for epoch in range(1, config.epochs + 1):
         bridge.train(train_bridge)
         decoder.train(train_decoder)
@@ -388,34 +423,66 @@ def finetune(config: FinetuneConfig):
             step_order.extend(rng.permutation(len(train_samples)).tolist())
         step_order = step_order[:steps_per_epoch]
 
-        for s_idx in step_order:
-            sample = train_samples[s_idx]
-            pairs, target = sample.sample_train_probes(config.probes_per_step, rng)
-            target = target.to(device)
-
+        for batch_start in range(0, steps_per_epoch, grad_accum):
+            batch_ids = step_order[batch_start : batch_start + grad_accum]
+            bsz = len(batch_ids)
             opt.zero_grad(set_to_none=True)
-            coeff, species, pts, sites, vecs = _forward_sample(
-                sample, bridge, decoder, pairs, device
-            )
-            pred = decoder.field(coeff, species, pts, sites, vecs, len(target))
-            diff = pred - target
-            l1_pct = diff.abs().mean() * sample.pct_scale
-            rmse_pct = (diff.square().mean() + 1e-12).sqrt() * sample.pct_scale
-            loss = l1_pct + config.rmse_weight * rmse_pct
 
-            if anchor_ref is not None:
-                anchor = sum(
-                    (p - p0).square().sum() for p, p0 in zip(trainable_params, anchor_ref)
+            for s_idx in batch_ids:
+                sample = train_samples[s_idx]
+                pairs, target, n_unif, imp_w = sample.sample_train_probes(
+                    config.probes_per_step, rng
                 )
-                loss = loss + config.anchor_weight * anchor
+                target = target.to(device)
 
-            loss.backward()
+                coeff, species, pts, sites, vecs = _forward_sample(
+                    sample, bridge, decoder, pairs, device
+                )
+                pred = decoder.field(coeff, species, pts, sites, vecs, len(target))
+                diff = pred - target
+                n_imp = len(target) - n_unif
+
+                if n_unif > 0 and n_imp > 0:
+                    d_u = diff[:n_unif]
+                    d_i = diff[n_unif:]
+                    w_i = imp_w.to(device)
+                    l1_u = d_u.abs().mean() * sample.pct_scale
+                    l1_i = (w_i * d_i.abs()).mean() * sample.pct_scale
+                    rmse_u = (d_u.square().mean() + 1e-12).sqrt() * sample.pct_scale
+                    rmse_i = ((w_i * d_i.square()).mean() + 1e-12).sqrt() * sample.pct_scale
+                    l1_pct = 0.5 * (l1_u + l1_i)
+                    rmse_pct = 0.5 * (rmse_u + rmse_i)
+                    # Control-variate charge-neutrality penalty on unbiased uniform probes.
+                    neut_pct = (pred[:n_unif].mean() - target[:n_unif].mean()).abs() * sample.pct_scale
+                elif n_unif > 0:
+                    l1_pct = diff.abs().mean() * sample.pct_scale
+                    rmse_pct = (diff.square().mean() + 1e-12).sqrt() * sample.pct_scale
+                    neut_pct = (pred.mean() - target.mean()).abs() * sample.pct_scale
+                else:
+                    w_i = imp_w.to(device)
+                    l1_pct = (w_i * diff.abs()).mean() * sample.pct_scale
+                    rmse_pct = ((w_i * diff.square()).mean() + 1e-12).sqrt() * sample.pct_scale
+                    neut_pct = diff.new_tensor(0.0)
+
+                loss = (
+                    l1_pct
+                    + config.rmse_weight * rmse_pct
+                    + config.neutrality_weight * neut_pct
+                )
+                (loss / bsz).backward()
+                loss_sum += float(loss.item())
+                l1_sum += float(l1_pct.item())
+
             torch.nn.utils.clip_grad_norm_(trainable_params, config.grad_clip)
             opt.step()
+            if anchor_ref_groups is not None:
+                with torch.no_grad():
+                    for group, ref_group in zip(opt.param_groups, anchor_ref_groups):
+                        decay = group["lr"] * config.anchor_weight
+                        if decay > 0.0:
+                            for p, p0 in zip(group["params"], ref_group):
+                                p.add_(p0 - p, alpha=decay)
             sched.step()
-
-            loss_sum += float(loss.item())
-            l1_sum += float(l1_pct.item())
 
         train_loss = loss_sum / steps_per_epoch
         train_l1 = l1_sum / steps_per_epoch
@@ -484,6 +551,9 @@ def finetune(config: FinetuneConfig):
             val_structures=[s.name for s in val_samples],
             voxel_holdout=voxel_holdout,
             epochs=config.epochs,
+            grad_accum=grad_accum,
+            anchor_weight=config.anchor_weight,
+            neutrality_weight=config.neutrality_weight,
             best_epoch=best_epoch,
             pre_val_uniform_pct=pre_val_pct,
             post_val_uniform_pct=post_val_pct,
@@ -647,14 +717,31 @@ def main():
     parser.add_argument("--val-mode", choices=["auto", "structures", "voxels"], default="auto")
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--decoder-lr", type=float, default=1.5e-5)
-    parser.add_argument("--weight-decay", type=float, default=1e-4)
+    parser.add_argument(
+        "--weight-decay",
+        type=float,
+        default=0.0,
+        help="Standard weight decay toward zero (default 0.0; use --anchor-weight for L2-SP)",
+    )
     parser.add_argument(
         "--anchor-weight",
         type=float,
-        default=1e-4,
-        help="L2-SP anchor regularization toward base weights (0 disables)",
+        default=1e-2,
+        help="Decoupled L2-SP anchor decay toward base pretrained weights (0 disables)",
     )
     parser.add_argument("--rmse-weight", type=float, default=0.25)
+    parser.add_argument(
+        "--neutrality-weight",
+        type=float,
+        default=0.1,
+        help="Control-variate zero-integral neutrality penalty on uniform probes (0 disables)",
+    )
+    parser.add_argument(
+        "--grad-accum",
+        type=int,
+        default=0,
+        help="Structures accumulated per optimizer step (0 -> auto min(8, n_train))",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
     parser.add_argument("--no-full-eval", action="store_true")
@@ -718,6 +805,8 @@ def main():
         weight_decay=args.weight_decay,
         anchor_weight=args.anchor_weight,
         rmse_weight=args.rmse_weight,
+        neutrality_weight=args.neutrality_weight,
+        grad_accum=args.grad_accum,
         seed=args.seed,
         device=args.device,
         full_grid_eval=not args.no_full_eval,

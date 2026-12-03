@@ -120,9 +120,10 @@ def read_chgcar(path):
         lat = np.array([list(map(float, next(f).split()[:3])) for _ in range(3)], dtype=np.float64)
         if scale < 0:
             vol_raw = abs(float(np.linalg.det(lat)))
-            lat = lat * ((-scale) / vol_raw) ** (1.0 / 3.0)
+            eff_scale = ((-scale) / vol_raw) ** (1.0 / 3.0)
         else:
-            lat = lat * scale
+            eff_scale = scale
+        lat = lat * eff_scale
         line5 = next(f).split()
         # VASP 5+ has element symbols on line 5, counts on line 6
         try:
@@ -152,8 +153,7 @@ def read_chgcar(path):
         if is_direct:
             atoms = Atoms(numbers=numbers, scaled_positions=coords, cell=lat, pbc=True)
         else:
-            if scale > 0:
-                coords = coords * scale
+            coords = coords * eff_scale
             atoms = Atoms(numbers=numbers, positions=coords, cell=lat, pbc=True)
 
         line = next(f)

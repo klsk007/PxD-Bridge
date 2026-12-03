@@ -1,15 +1,15 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.1.0
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.1.1
 
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
-Version **2.1.0** adds few-shot and domain **fine-tuning** (`pxd-finetune`), automatic VASP PAW SAD generation from `POTCAR`, and custom checkpoint inference (`pxd-predict --weights`), built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
+Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.0) includes an installable Python wheel (`pxd-predict` + `pxd-finetune`) and the pretrained `v2.0.0` dual-parity bridge and student decoder weights. Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT `DFT-1544` checkpoint. Supply the original EqV3 OMat-G encoder checkpoint separately.
 
-## What's new in v2.1.0
+## What's new in v2.1.x
 
-- **`pxd-finetune` CLI and Python API (`pxd_bridge.finetune`)**: Few-shot and domain adaptation on user VASP `CHGCAR` / `CHGCAR.gz` files while keeping EqV3 OMat-G frozen (one-shot EqV3 feature caching, hybrid uniform + $|\Delta\rho|$-importance voxel sampling, L2-SP anchor regularization toward `v2.0.0`, and `--scope bridge | joint | decoder`).
-- **Built-in VASP PAW SAD (`pxd_bridge.sad`)**: Automatically computes exact reciprocal-space PAW atomic superposition densities directly from single- or multi-species VASP `POTCAR` files (`--potcar`), alongside explicit `--sad-chgcar` support.
+- **`pxd-finetune` CLI and Python API (`pxd_bridge.finetune`)**: Few-shot and domain adaptation on user VASP `CHGCAR` / `CHGCAR.gz` files while keeping EqV3 OMat-G frozen (one-shot EqV3 feature caching, unbiased stratified uniform + clipped Horvitz–Thompson $|\Delta\rho|$-importance sampling, control-variate zero-integral neutrality penalty, automatic mini-batch `--grad-accum`, decoupled L2-SP anchor decay toward pretrained weights, and `--scope bridge | joint | decoder`).
+- **Built-in VASP PAW SAD (`pxd_bridge.sad`)**: Automatically computes exact reciprocal-space PAW atomic superposition densities directly from single- or multi-species VASP `POTCAR` files (`--potcar`), alongside explicit `--sad-chgcar` support (with `v2.1.1` fixing negative volume scaling factors in Cartesian `CHGCAR` files).
 - **Custom weights & POTCAR inference**: `pxd-predict` and `Predictor` now accept `--weights custom.pt` and `--potcar POTCAR` (in addition to `--sad-chgcar`).
 
 ## What changed in v2.0.0
@@ -149,10 +149,10 @@ pxd-finetune \
 ```
 
 - **Input options**: `--chgcar` (1 or more files paired with `--potcar` or `--sad-chgcar`), `--data-dir` (subfolders containing `CHGCAR(.gz)` + `POTCAR` or `SAD.CHGCAR(.gz)`), or `--manifest dataset.json` (`[{"chgcar": ..., "potcar": ..., "split": "train"|"val"}]`).
-- **Trainable scopes**: `--scope bridge` (default, 764,656 params), `--scope joint` (2,829,951 params, bridge + low-LR decoder), or `--scope decoder` (2,065,295 params). L2-SP anchor regularization (`--anchor-weight 1e-4`) and hybrid uniform + $|\Delta\rho|$-importance voxel sampling (`--importance-fraction 0.5`) prevent overfitting on small datasets and vacuum cells.
-- **Verified GPU sanity benchmarks** (unseen perturbed geometries from the extended blind set):
-  - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8844%** (`-1.5930 pp`, `-45.8%` relative; `pxd-predict --weights` parity diff `4×10⁻⁵ pp`).
-  - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, 114 s on 1 L40): mean $E_\rho$ dropped from **3.3715%** to **1.5886%** (`-1.7829 pp`, `-52.9%` relative).
+- **Trainable scopes & anti-overfitting safeguards**: `--scope bridge` (default, 764,656 params), `--scope joint` (2,829,951 params, bridge + low-LR decoder), or `--scope decoder` (2,065,295 params). Unbiased stratified uniform + clipped Horvitz–Thompson $|\Delta\rho|$-importance voxel sampling (`--importance-fraction 0.5`), control-variate zero-integral neutrality regularization (`--neutrality-weight 0.1`), automatic mini-batch gradient accumulation (`--grad-accum 0` → `min(8, n_train)`), and decoupled L2-SP anchor decay toward pretrained weights (`--anchor-weight 1e-2`, `--weight-decay 0.0`) prevent overfitting while keeping unseen-element embeddings bitwise intact.
+- **Verified `v2.1.1` GPU sanity benchmarks** (unseen perturbed geometries from the extended blind set):
+  - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8263%** (`-1.6511 pp`, `-47.5%` relative; improved over `v2.1.0`'s `1.8844%`).
+  - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, auto `grad_accum=6`, 1 L40): mean $E_\rho$ dropped monotonically from **3.3715%** to **1.5284%** (`-1.8431 pp`, `-54.7%` relative; improved over `v2.1.0`'s `1.5886%`), with unseen-element (`W`) embeddings preserved bitwise identically.
 
 ## Optional DFT-1544 fine-tuned checkpoint
 
