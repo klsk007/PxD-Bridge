@@ -160,7 +160,9 @@ Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni
 
 | Zero-calibration benchmark | Observable | EdenGNN-Uni | Teacher-only PxD-Bridge | **DFT-1544** | DFT-1544 wins vs. teacher-only | DFT-1544 wins vs. Eden |
 |---|---|---:|---:|---:|---:|---:|
-| **965 non-W bulk crystals** | Total density $E_\rho$ | 1.2463% | 1.2407% | **1.1524%** | **725 / 965** | 659 / 965 |
+| **Full `bulk1000` (1,000 crystals, zero exclusions)** | Total density $E_\rho$ | 1.2309% | 1.2253% | **1.1384%** | **750 / 1,000** (`-0.0869 pp`) | **680 / 1,000** |
+| — 965 non-W bulk crystals | Total density $E_\rho$ | 1.2463% | 1.2407% | **1.1524%** | **725 / 965** | 659 / 965 |
+| — **35 W-containing crystals (zero-shot unseen W)** | Total density $E_\rho$ | 0.8087% | 0.7994% | **0.7511%** | **25 / 35** (`-0.0484 pp`, CI `[-0.091, -0.008]`) | **21 / 35** (`-0.0576 pp`) |
 | **`strain100` (100 pairs)** | Unstrained total density $E_\rho(0)$ | 1.1433% | 1.0483% | **0.9172%** | **74 / 100** | 75 / 100 |
 | | Strained total density $E_\rho(u)$ | 1.4017% | 1.2341% | **1.0582%** | **82 / 100** | 85 / 100 |
 | | Charge redistribution $E_{\Delta,N_e}$ | 0.7390% | 0.5937% | **0.5006%** | **93 / 100** | 90 / 100 |
@@ -174,9 +176,11 @@ Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni
 | — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | **0.3456%** | **282 / 288** (`97.9%`) | **285 / 288** |
 | **Four MoS₂ nanotubes** | Total density $E_\rho$ | 1.0408% | **0.9849%** | 1.1428% | 0 / 4 | 1 / 4 |
 
+Notably, even though `DFT-1544`'s 1,544 fine-tuning structures contain **zero tungsten (W) atoms**, it generalizes zero-shot to all 35 held-out W-containing crystals in `blind1000` (using the exact matched `PAW_PBE W_pv 06Sep2000` potential, max SAD electron-count mismatch $9.0\times 10^{-6}\,e$), cutting mean error from `0.7994%` (teacher-only) and `0.8087%` (`EdenGNN-Uni`, which trained on W) down to **`0.7511%`** (median `0.6648%`, 25/35 wins vs. teacher-only). Across the complete, zero-exclusion `bulk1000` set (all 1,000 crystals, 89/89 PAW variants), even teacher-only `v2.0.0` (`1.2253%`) statistically significantly outperforms `EdenGNN-Uni` (`1.2309%`, 95% CI `[-0.0113, -0.0003]`), `v1.0.0` (`1.2718%`, 808/1,000), and frozen random-init EqV3 (`1.3178%`, 906/1,000).
+
 Grouped by chemical element across the 578 pairs, `DFT-1544` lowers mean charge-redistribution error on **all 79 / 79 elements** compared with the teacher-only checkpoint. On the four vacuum-embedded MoS₂ nanotubes, however, the teacher-only checkpoint remains more accurate at every diameter (`0.9849%` vs. `1.1428%`), reflecting domain specialization of `DFT-1544` to dense bulk grids—which is why both checkpoints are provided side by side.
 
-Full per-structure, per-pair, paired confidence-interval, and per-element archives are in [comparison.csv](benchmarks/dft1544/comparison.csv), [per_structure.csv](benchmarks/dft1544/per_structure.csv), [periodic578_comparison.csv](benchmarks/dft1544/periodic578_comparison.csv), [periodic578_per_pair.csv](benchmarks/dft1544/periodic578_per_pair.csv), and [periodic578_by_element.csv](benchmarks/dft1544/periodic578_by_element.csv).
+Full per-structure, per-pair, paired confidence-interval, and per-element archives are in [bulk1000_scores.csv](benchmarks/bulk1000_scores.csv), [bulk1000_summary.json](benchmarks/bulk1000_summary.json), [bulk_w35_scores.csv](benchmarks/bulk_w35_scores.csv), [comparison.csv](benchmarks/dft1544/comparison.csv), [per_structure.csv](benchmarks/dft1544/per_structure.csv), [periodic578_comparison.csv](benchmarks/dft1544/periodic578_comparison.csv), [periodic578_per_pair.csv](benchmarks/dft1544/periodic578_per_pair.csv), and [periodic578_by_element.csv](benchmarks/dft1544/periodic578_by_element.csv).
 
 To run inference with `DFT-1544` after downloading `pxd-bridge-eqv3-edengnn-dft1544.pt` from the [v2.1.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.0):
 
