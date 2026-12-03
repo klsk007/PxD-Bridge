@@ -2,6 +2,10 @@
 
 > **Universal potentials can donate representations for electron-density response.**
 
+<p align="center">
+  <img src="assets/pxd_bridge_paradigm.png" alt="PxD-Bridge paradigm: frozen EqV3 OMat-G encoder donating dual-parity O(3) representations through DualParityBridge to EdenGNN-Uni density decoder, two-stage teacher-only and DFT-1584 training, and zero-calibration blind benchmark results" width="100%" />
+</p>
+
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
 Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
