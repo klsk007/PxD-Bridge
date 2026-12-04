@@ -25,6 +25,7 @@ dependencies = [
 [project.scripts]
 pxd-predict = "pxd_bridge.cli:main"
 pxd-finetune = "pxd_bridge.finetune:main"
+pxd-npz2chgcar = "pxd_bridge.cli:npz2chgcar_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,7 +1,7 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.1.1
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.2.0
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
-[![Release](https://img.shields.io/badge/release-v2.1.1-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/badge/release-v2.2.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **Universal potentials can donate representations for electron-density response.**  
@@ -13,15 +13,16 @@
 
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
-Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
+Version **2.2.0** adds native pure-Python **VASP `CHGCAR` / `CHGCAR.gz` export** (zero `f2py` or `pymatgen` required), optional **PAW `augmentation occupancies` prediction** (`--aug-ckpt` for full VASP `ICHARG=1`/`11` restart compatibility), optional exact electron-count renormalization (`--normalize-nelect`), and a standalone `pxd-npz2chgcar` converter, building on the **2.1.1** unbiased fine-tuning optimizer (`pxd-finetune`) and **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300). The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained with `v2.1.1` across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300). The [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0) includes the installable Python wheel (`pxd-predict`, `pxd-finetune`, `pxd-npz2chgcar`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
 
-## What's new in v2.1.x
+## What's new in v2.2.0 & v2.1.x
 
+- **Native VASP `CHGCAR` / `CHGCAR.gz` export (`pxd_bridge.sad.write_chgcar`, `pxd-predict`, `pxd-npz2chgcar`)**: `pxd-predict` now writes VASP5 `CHGCAR` or `CHGCAR.gz` directly (auto-detected from the output filename or via `--format chgcar` / `--chgcar-out`) using pure-Python Fortran column-major formatting (`(density * V).flatten(order='F')`, no `f2py` needed), ready for VASP `ICHARG=1`, VESTA, VASPKIT, pymatgen, ASE, Bader, and Poisson solvers.
+- **Optional PAW `augmentation occupancies` for VASP `ICHARG=11` (`--aug-ckpt`)**: Supplying the upstream `EdenGNN-Uni_vasp_aug.ckpt` alongside `--potcar` parses the exact PAW projector basis directly from `POTCAR` and appends predicted onsite PAW `augmentation occupancies` to the exported `CHGCAR(.gz)`.
 - **`pxd-finetune` CLI and Python API (`pxd_bridge.finetune`)**: Few-shot and domain adaptation on user VASP `CHGCAR` / `CHGCAR.gz` files while keeping EqV3 OMat-G frozen (one-shot EqV3 feature caching, unbiased stratified uniform + clipped Horvitz–Thompson $|\Delta\rho|$-importance sampling, control-variate zero-integral neutrality penalty, automatic mini-batch `--grad-accum`, decoupled L2-SP anchor decay toward pretrained weights, and `--scope bridge | joint | decoder`).
-- **Built-in VASP PAW SAD (`pxd_bridge.sad`)**: Automatically computes exact reciprocal-space PAW atomic superposition densities directly from single- or multi-species VASP `POTCAR` files (`--potcar`), alongside explicit `--sad-chgcar` support (with `v2.1.1` fixing negative volume scaling factors in Cartesian `CHGCAR` files).
-- **Custom weights & POTCAR inference**: `pxd-predict` and `Predictor` now accept `--weights custom.pt` and `--potcar POTCAR` (in addition to `--sad-chgcar`).
+- **Built-in VASP PAW SAD (`pxd_bridge.sad`)**: Automatically computes exact reciprocal-space PAW atomic superposition densities directly from single- or multi-species VASP `POTCAR` files (`--potcar`), alongside explicit `--sad-chgcar` support (including negative volume scaling factors in Cartesian `CHGCAR` files).
 
 ## What changed in v2.0.0
 
@@ -124,17 +125,29 @@ python examples/check_prediction.py si.npz
 
 The example is a two-atom Si primitive cell with one lattice vector stretched by 2%. The check compares probe values against the original research implementation. In a CPU comparison over all 1,728 grid points of Si, the maximum absolute difference between the packaged wheel and the research implementation was $5.2\times 10^{-8}$ electrons/Å³.
 
-For a total pseudo-density, pass either a precomputed **superposition of atomic densities** (`--sad-chgcar SAD.CHGCAR`) or a VASP PAW `POTCAR` (`--potcar POTCAR` with `--grid`) so `pxd-predict` computes the matched PAW SAD automatically:
+For a total pseudo-density, pass either a precomputed **superposition of atomic densities** (`--sad-chgcar SAD.CHGCAR`) or a VASP PAW `POTCAR` (`--potcar POTCAR` with `--grid`) so `pxd-predict` computes the matched PAW SAD automatically. Output directly to `.npz`, VASP `CHGCAR`, or `CHGCAR.gz`:
 
 ```bash
+# Save NPZ archive from a precomputed SAD or directly from POTCAR
 pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --sad-chgcar SAD.CHGCAR
-# or directly from a VASP POTCAR:
 pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --potcar POTCAR --grid 48 48 48
-# or using fine-tuned weights:
-pxd-predict POSCAR prediction.npz --eqv3 omat24_gradient.pt --weights finetuned.pt --potcar POTCAR --grid 48 48 48
+
+# Write a VASP5 CHGCAR (or CHGCAR.gz) directly — zero VASP calls required
+pxd-predict POSCAR CHGCAR --eqv3 omat24_gradient.pt \
+  --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
+  --potcar POTCAR --grid 48 48 48
+
+# Append PAW augmentation occupancies (for VASP ICHARG=11 non-SCF bands/DOS)
+pxd-predict POSCAR CHGCAR.gz --eqv3 omat24_gradient.pt \
+  --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
+  --potcar POTCAR --grid 48 48 48 \
+  --aug-ckpt EdenGNN-Uni_vasp_aug.ckpt
+
+# Convert an existing prediction.npz into VASP CHGCAR(.gz)
+pxd-npz2chgcar prediction.npz CHGCAR
 ```
 
-Both fields have units of electrons/Å³ and are indexed as `[i,j,k]` at fractional coordinates `(i/Nx,j/Ny,k/Nz)`. The output always contains `deformation_density`. Supplying `--sad-chgcar` or `--potcar` also writes `pseudo_density = SAD + deformation_density`. Each geometry needs its own atomic reference. The electronic observable is the spin-summed VASP pseudo-valence density. No new self-consistent calculation is used by the predictor.
+Both fields have units of electrons/Å³ and are indexed as `[i,j,k]` at fractional coordinates `(i/Nx,j/Ny,k/Nz)` (when writing `CHGCAR`, `write_chgcar` automatically converts to VASP's Fortran column-major `V * rho` convention; pass `--normalize-nelect` to rescale the total integral to the exact SAD valence electron count). The `.npz` output always contains `deformation_density` and, when `--sad-chgcar` or `--potcar` is supplied, `pseudo_density = SAD + deformation_density` (pass `--chgcar-out CHGCAR` to write both `.npz` and `CHGCAR` in one run). Each geometry needs its own atomic reference. No new self-consistent calculation is used by the predictor.
 
 ## Fine-tuning on custom VASP densities
 
@@ -167,7 +180,7 @@ pxd-finetune \
 
 ## Optional real-DFT fine-tuned checkpoint (`DFT-1616`)
 
-Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 MP structures with zero DFT density labels), the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) provides the optional **`DFT-1616`** real-DFT fine-tuned checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`), fine-tuned from `v2.0.0` with EqV3 OMat-G frozen (`--scope joint`, `v2.1.1` unbiased optimizer: `grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs).
+Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 MP structures with zero DFT density labels), the [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0) provides the optional **`DFT-1616`** real-DFT fine-tuned checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`), fine-tuned from `v2.0.0` with EqV3 OMat-G frozen (`--scope joint`, `v2.1.1` unbiased optimizer: `grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs).
 
 The 1,616 real nonmagnetic PAW-PBE VASP `CHGCAR` grids (**1,544** non-W base + **40** W bulk + **32** low-dimensional / vacuum structures: 15 $\ge 10\text{ Å}$ vacuum 2D sheets, 7 layered 2D crystals, and 10 1D chains including 3 vacuum chains) cover **all 87 / 87** EdenGNN training elements (46 W structures total) while matching the 2D/1D/vacuum dimensionality proportions of the official 50,000-structure EdenGNN training set, and are strictly disjoint by MP ID and geometry from all blind test sets.
 
@@ -191,10 +204,10 @@ The 1,616 real nonmagnetic PAW-PBE VASP `CHGCAR` grids (**1,544** non-W base + *
 
 Full per-structure, per-pair, and per-element archives are in [`benchmarks/dft1616/`](benchmarks/dft1616) ([bulk1000_scores.csv](benchmarks/dft1616/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1616/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1616/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1616/periodic578_by_element.csv), [tubes.json](benchmarks/dft1616/tubes.json), [summary.json](benchmarks/dft1616/summary.json)).
 
-To run inference with `DFT-1616` after downloading `pxd-bridge-eqv3-edengnn-dft1616.pt` from the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1):
+To run inference with `DFT-1616` after downloading `pxd-bridge-eqv3-edengnn-dft1616.pt` from the [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0):
 
 ```bash
-pxd-predict POSCAR prediction.npz \
+pxd-predict POSCAR CHGCAR \
   --eqv3 omat24_gradient.pt \
   --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
   --potcar POTCAR --grid 48 48 48

@@ -1,15 +1,18 @@
-"""PAW superposition of atomic densities (SAD) and fast VASP CHGCAR(.gz) I/O."""
+"""PAW superposition of atomic densities (SAD), PAW augmentation helpers, and fast VASP CHGCAR(.gz) I/O."""
 
+from collections import defaultdict
 import gzip
 import itertools
 import math
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
 from ase import Atoms
 from ase.calculators.vasp import VaspChargeDensity
-from ase.data import atomic_numbers
+from ase.data import atomic_numbers, chemical_symbols
 from scipy.fft import fftfreq, irfftn, rfftfreq
 from scipy.interpolate import CubicSpline
 
@@ -203,3 +206,285 @@ def read_reference_sad(path, atoms):
     if not np.isfinite(density).all():
         raise ValueError("Nonfinite atomic-reference density")
     return density
+
+
+def _split_potcar_blocks(potcar_path):
+    """Split a single- or multi-species VASP PAW POTCAR into per-element line lists."""
+    path = Path(potcar_path)
+    text = path.read_text(encoding="latin1")
+    blocks = []
+    cur = []
+    for line in text.splitlines():
+        cur.append(line)
+        if line.strip().startswith("End of Dataset"):
+            blocks.append(cur)
+            cur = []
+    if not blocks and cur:
+        blocks.append(cur)
+    if not blocks:
+        raise ValueError(f"No PAW datasets found in {path}")
+    return blocks
+
+
+def _potcar_block_z(lines):
+    symbol = None
+    for line in lines[:25]:
+        m = re.search(r"VRHFIN\s*=\s*([A-Za-z]{1,2})\s*:", line)
+        if m:
+            symbol = m.group(1)
+            break
+    if symbol is None:
+        for line in lines[:5]:
+            toks = line.split()
+            if len(toks) >= 2 and toks[0].upper().startswith(("PAW", "US")):
+                symbol = toks[1].split("_")[0]
+                break
+    if symbol is None or symbol not in atomic_numbers:
+        raise ValueError(
+            f"Could not determine element symbol from POTCAR block header: {lines[:3]}"
+        )
+    return atomic_numbers[symbol]
+
+
+AUG_BASIS = (0, 0, 0, 1, 1, 2, 2, 3, 3)
+
+
+def _init_aug_i1i2_idx(basis=AUG_BASIS):
+    """Build onsite direct-product offset table matching EdenGNN's init_e3nn_irreps."""
+    n = len(basis)
+    idx = [[0] * n for _ in range(n)]
+    count = 0
+    for i, l_i in enumerate(basis):
+        for j in range(i, n):
+            l_j = basis[j]
+            idx[i][j] = count
+            idx[j][i] = count
+            for lmain in range(abs(l_j - l_i), l_i + l_j + 1, 2):
+                count += 2 * lmain + 1
+    return idx, count
+
+
+_I1I2_IDX, _LEN_AUG_TENSOR = _init_aug_i1i2_idx()
+
+
+def parse_potcar_paw_basis(potcar_path):
+    """Parse PAW projector angular momenta and occupancy lengths from a VASP POTCAR."""
+    positions = defaultdict(list)
+    for index, l_val in enumerate(AUG_BASIS):
+        positions[l_val].append(index)
+
+    basis = {}
+    for blk in _split_potcar_blocks(potcar_path):
+        z = _potcar_block_z(blk)
+        angular_momenta = []
+        for idx, line in enumerate(blk):
+            if "Non local Part" in line and idx + 1 < len(blk):
+                l_val, n_proj = map(int, blk[idx + 1].split()[:2])
+                angular_momenta.extend([l_val] * n_proj)
+        used = defaultdict(int)
+        indices = []
+        for l_val in angular_momenta:
+            indices.append(positions[l_val][used[l_val]])
+            used[l_val] += 1
+        n_aug = sum(
+            2 * lmain + 1
+            for i, l_i in enumerate(angular_momenta)
+            for l_j in angular_momenta[i:]
+            for lmain in range(abs(l_i - l_j), l_i + l_j + 1, 2)
+        )
+        basis[z] = {
+            "angular_momenta": angular_momenta,
+            "indices": indices,
+            "n_aug": n_aug,
+        }
+    return basis
+
+
+def irreps_to_vasp_aug(aug_tensor_list, numbers, paw_basis, lmix_max=6):
+    """Convert EdenGNN onsite augmentation irreps tensors to VASP CHGCAR occupancy blocks."""
+    aug_list = []
+    nele_list = []
+    for atom_idx, z_atom in enumerate(np.asarray(numbers, dtype=int).tolist()):
+        if z_atom not in paw_basis:
+            raise ValueError(f"PAW basis from POTCAR missing atomic number {z_atom}")
+        aug_tensor = np.asarray(aug_tensor_list[atom_idx], dtype=np.float64)
+        aug_basis_idx = paw_basis[z_atom]["indices"]
+        aug_vasp = np.zeros(paw_basis[z_atom]["n_aug"], dtype=np.float64)
+        ibase = 0
+        for i, li_idx in enumerate(aug_basis_idx):
+            for lj_idx in aug_basis_idx[i:]:
+                li = AUG_BASIS[li_idx]
+                lj = AUG_BASIS[lj_idx]
+                start = _I1I2_IDX[li_idx][lj_idx]
+                l_min = abs(li - lj)
+                l_max = min(abs(li + lj), int(lmix_max))
+                jbase = 0
+                for lmain in range(l_min, l_max + 1, 2):
+                    width = 2 * lmain + 1
+                    aug_vasp[ibase + jbase : ibase + jbase + width] = aug_tensor[
+                        start + jbase : start + jbase + width
+                    ]
+                    jbase += width
+                for lmain in range(l_min, abs(li + lj) + 1, 2):
+                    ibase += 2 * lmain + 1
+        aug_list.extend(aug_vasp.tolist())
+        nele_list.append(len(aug_vasp))
+    return aug_list, nele_list
+
+
+def predict_eden_aug(
+    atoms,
+    potcar_path,
+    aug_ckpt,
+    *,
+    aug_config=None,
+    device="cpu",
+    lmix_max=6,
+):
+    """Predict VASP PAW augmentation occupancies with an optional EdenGNN-Uni aug checkpoint.
+
+    Returns ``(aug_list, nele_list)`` ready for :func:`write_chgcar`.
+    """
+    import torch
+    from omegaconf import OmegaConf
+    from torch_geometric.data import Data
+    from vesin import NeighborList
+    from edengnn.model.model import EfficientDensity
+
+    paw_basis = parse_potcar_paw_basis(potcar_path)
+    cfg_path = (
+        Path(aug_config)
+        if aug_config is not None
+        else Path(__file__).parent / "data" / "eden-aug.yaml"
+    )
+    loaded_cfg = OmegaConf.load(cfg_path)
+    model_cfg = loaded_cfg.model if "model" in loaded_cfg else loaded_cfg
+    dev = torch.device(device)
+    model = EfficientDensity(model_cfg)
+    raw = torch.load(Path(aug_ckpt), map_location="cpu", weights_only=False)
+    sd = raw.get("state_dict", raw)
+    cleaned = {
+        (k[len("model.") :] if k.startswith("model.") else k): v for k, v in sd.items()
+    }
+    model.load_state_dict(cleaned, strict=True)
+    model.to(dev).eval().requires_grad_(False)
+
+    pos = np.asarray(atoms.positions, dtype=np.float64)
+    cell = np.asarray(atoms.cell.array, dtype=np.float64)
+    z = np.asarray(atoms.numbers, dtype=np.int64)
+    cutoff = float(model_cfg.atom.edge.cutoff)
+    edge_index, edge_vec, cell_shift = NeighborList(
+        cutoff=cutoff, full_list=True
+    ).compute(points=pos, box=cell, periodic=True, quantities="PDS")
+    nbr_shift = cell_shift @ cell
+    graph = Data(
+        z=torch.tensor(z, dtype=torch.long, device=dev),
+        cell=torch.tensor(cell, dtype=torch.float32, device=dev),
+        pos=torch.tensor(pos, dtype=torch.float32, device=dev),
+        edge_index=torch.tensor(edge_index.T.copy(), dtype=torch.long, device=dev),
+        edge_vec_atoms=torch.tensor(edge_vec.copy(), dtype=torch.float32, device=dev),
+        nbr_shift=torch.tensor(nbr_shift.copy(), dtype=torch.float32, device=dev),
+    )
+    with torch.no_grad():
+        aug_tensor = model(graph)["aug_tensor"].detach().cpu().numpy()
+    return irreps_to_vasp_aug(aug_tensor, z, paw_basis, lmix_max=lmix_max)
+
+
+def write_chgcar(
+    path,
+    atoms,
+    density,
+    *,
+    aug_list=None,
+    nele_list=None,
+    comment="CHGCAR generated by PxD-Bridge",
+    compresslevel=3,
+):
+    """Write a VASP5 CHGCAR (or gzip-compressed CHGCAR.gz) from a 3D density in e/Å³.
+
+    Matches VASP / EdenGNN Fortran column-major ordering (``(density * V).flatten(order='F')``),
+    5 values per line, with optional PAW ``augmentation occupancies`` blocks appended.
+    """
+    dst = Path(path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    density = np.asarray(density, dtype=np.float64)
+    if density.ndim != 3:
+        raise ValueError(f"Expected 3D density array, got shape {density.shape}")
+    if not np.isfinite(density).all():
+        raise ValueError("Cannot write CHGCAR with nonfinite density values")
+
+    cell = np.asarray(atoms.cell.array, dtype=np.float64)
+    vol = abs(float(np.linalg.det(cell)))
+    frac = atoms.get_scaled_positions(wrap=True)
+    symbols = [chemical_symbols[int(z)] for z in atoms.numbers]
+    species_counts = [(sym, len(list(g))) for sym, g in itertools.groupby(symbols)]
+    n1, n2, n3 = density.shape
+
+    with tempfile.NamedTemporaryFile(
+        dir=str(dst.parent), delete=False, suffix=".chg.tmp"
+    ) as tf:
+        tmp_path = Path(tf.name)
+
+    try:
+        with tmp_path.open("w", encoding="ascii", newline="\n") as f:
+            f.write(f"{comment}\n1.0\n")
+            for vec in cell:
+                f.write(" ".join(f"{val:.16f}" for val in vec) + "\n")
+            f.write(" ".join(sym for sym, _ in species_counts) + "\n")
+            f.write(" ".join(str(cnt) for _, cnt in species_counts) + "\nDirect\n")
+            for coord in frac:
+                f.write(" ".join(f"{val:.16f}" for val in coord) + "\n")
+            f.write(f"\n{n1} {n2} {n3}\n")
+
+            arr = (density * vol).flatten(order="F")
+            n_full = (len(arr) // 5) * 5
+            if n_full:
+                rows = arr[:n_full].reshape(-1, 5)
+                f.writelines(
+                    " " + " ".join(f"{v:17.11E}" for v in row) + "\n" for row in rows
+                )
+            if n_full < len(arr):
+                f.write(
+                    " " + " ".join(f"{v:17.11E}" for v in arr[n_full:]) + "\n"
+                )
+
+            if aug_list is not None and nele_list is not None:
+                aug_arr = np.asarray(aug_list, dtype=np.float64).ravel()
+                nele_arr = [int(x) for x in nele_list]
+                if len(nele_arr) != len(atoms):
+                    raise ValueError(
+                        f"nele_list length {len(nele_arr)} != natoms {len(atoms)}"
+                    )
+                if sum(nele_arr) != len(aug_arr):
+                    raise ValueError(
+                        f"aug_list length {len(aug_arr)} != sum(nele_list) {sum(nele_arr)}"
+                    )
+                base = 0
+                for ia, nele in enumerate(nele_arr, start=1):
+                    f.write(f"augmentation occupancies{ia:4d}{nele:4d}\n")
+                    chunk = aug_arr[base : base + nele]
+                    for i in range(0, nele, 5):
+                        vals = chunk[i : i + 5]
+                        f.write(
+                            " " + " ".join(f"{v:14.7E}" for v in vals) + "\n"
+                        )
+                    base += nele
+
+        if dst.suffix.lower() == ".gz":
+            tmp_gz = dst.with_name(dst.name + ".tmp")
+            try:
+                with tmp_path.open("rb") as src, gzip.open(
+                    tmp_gz, "wb", compresslevel=compresslevel
+                ) as out:
+                    shutil.copyfileobj(src, out)
+                tmp_gz.replace(dst)
+            finally:
+                if tmp_gz.exists():
+                    tmp_gz.unlink()
+            tmp_path.unlink()
+        else:
+            tmp_path.replace(dst)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+    return dst

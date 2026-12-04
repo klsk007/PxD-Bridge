@@ -1,0 +1,30 @@
+compile: false
+task: 1
+lmix_max: 6
+use_sad: false
+chunk_size_train: 2000000
+chunk_size_predict: 2000000
+atom:
+  l_max: 6
+  num_types: 100
+  edge:
+    n_radial_basis: 8
+    radial_type: Bessel
+    cutoff: 4.0
+  conv:
+    num_conv_layers: 3
+    num_radial_filter_neurons: 64
+    num_radial_filter_layers: 2
+    irreps_node_features: 64x0e+64x0o+20x1o+20x1e+16x2o+16x2e+8x3o+8x3e+6x4o+6x4e+5x5e+5x5o+4x6e+4x6o
+probe:
+  l_max: 6
+  edge:
+    cutoff: 4.0
+    n_radial_basis: 8
+    n_z_embedding_dim: 8
+    n_z_embedding_neurons: 20
+    n_z_embedding_layers: 2
+  conv:
+    num_radial_filter_neurons: 20
+    num_radial_filter_layers: 2
+    n_channels: 4
