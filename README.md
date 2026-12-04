@@ -1,6 +1,11 @@
 # PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.1.1
 
-> **Universal potentials can donate representations for electron-density response.**
+[![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
+[![Release](https://img.shields.io/badge/release-v2.1.1-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+> **Universal potentials can donate representations for electron-density response.**  
+> **Paper**: [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300) ([arXiv:2611.41300](https://arxiv.org/abs/2611.41300) · [PDF](https://arxiv.org/pdf/2611.41300))
 
 <p align="center">
   <img src="assets/fig1_architecture.png" alt="PxD-Bridge architecture: frozen EqV3 OMat-G blocks 2, 4, and Norm (7) extracting dual-parity representations X+ and X- through the Dual-parity Bridge into EdenGNN-Uni Conv. 3" width="56%" />
@@ -10,7 +15,7 @@ PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic material
 
 Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained with `v2.1.1` across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300). The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained with `v2.1.1` across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
 
 ## What's new in v2.1.x
 
