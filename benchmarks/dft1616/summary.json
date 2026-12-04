@@ -1,0 +1,132 @@
+{
+  "checkpoint": "pxd-bridge-eqv3-edengnn-dft1616.pt",
+  "checkpoint_sha256": "9ca1b78fcc28ed005771e2a715d79635a62d596ccc630d4b17b21bff812ae5d2",
+  "pxd_bridge_version": "2.1.1",
+  "training_structures": 1616,
+  "training_composition": {
+    "base_nonW": 1544,
+    "w_bulk": 40,
+    "lowdim_2d_1d_vacuum": 32,
+    "total_w_structures": 46,
+    "total_2d_layered": 83,
+    "vacuum_2d_sheets_ge10A": 15,
+    "total_1d_chains": 33,
+    "vacuum_1d_chains_ge10A": 5
+  },
+  "training_elements": 87,
+  "scope": "joint",
+  "epochs": 16,
+  "grad_accum": 8,
+  "anchor_weight": 0.01,
+  "neutrality_weight": 0.1,
+  "bulk1000": {
+    "n": 1000,
+    "eden": 1.2309,
+    "v2": 1.2253,
+    "dft1616": 1.1077,
+    "wins_vs_v2": 912,
+    "wins_vs_eden": 807
+  },
+  "bulk_nonW965": {
+    "n": 965,
+    "eden": 1.2463,
+    "v2": 1.2407,
+    "dft1616": 1.122,
+    "wins_vs_v2": 877,
+    "wins_vs_eden": 776
+  },
+  "bulk_w35": {
+    "n": 35,
+    "eden": 0.8087,
+    "v2": 0.7994,
+    "dft1616": 0.7122,
+    "wins_vs_v2": 35,
+    "wins_vs_eden": 31
+  },
+  "strain100": {
+    "n": 100,
+    "E0": {
+      "eden": 1.1433,
+      "v2": 1.0483,
+      "dft1616": 0.8706,
+      "wins_vs_v2": 79,
+      "wins_vs_eden": 77
+    },
+    "E1": {
+      "eden": 1.4017,
+      "v2": 1.2341,
+      "dft1616": 1.0175,
+      "wins_vs_v2": 84,
+      "wins_vs_eden": 89
+    },
+    "EdNe": {
+      "eden": 0.739,
+      "v2": 0.5937,
+      "dft1616": 0.4928,
+      "wins_vs_v2": 93,
+      "wins_vs_eden": 91
+    }
+  },
+  "periodic578": {
+    "n": 578,
+    "elements": 79,
+    "E0": {
+      "eden": 0.6845,
+      "v2": 0.6755,
+      "dft1616": 0.537,
+      "wins_vs_v2": 516,
+      "wins_vs_eden": 455
+    },
+    "E1": {
+      "eden": 0.8352,
+      "v2": 0.7726,
+      "dft1616": 0.6019,
+      "wins_vs_v2": 543,
+      "wins_vs_eden": 522
+    },
+    "EdNe": {
+      "eden": 0.4652,
+      "v2": 0.3829,
+      "dft1616": 0.3002,
+      "wins_vs_v2": 565,
+      "wins_vs_eden": 572,
+      "elements_better_vs_v2": 79,
+      "elements_better_vs_eden": 79
+    },
+    "EdRel": {
+      "eden": 5.6462,
+      "v2": 4.6957,
+      "dft1616": 3.692
+    },
+    "strain_EdNe": {
+      "n": 290,
+      "eden": 0.3938,
+      "v2": 0.3338,
+      "dft1616": 0.2599,
+      "wins_vs_v2": 281,
+      "wins_vs_eden": 285
+    },
+    "rattle_EdNe": {
+      "n": 288,
+      "eden": 0.5371,
+      "v2": 0.4323,
+      "dft1616": 0.3407,
+      "wins_vs_v2": 284,
+      "wins_vs_eden": 287
+    }
+  },
+  "mos2_nanotubes": {
+    "n": 4,
+    "eden": 1.0408,
+    "v2": 0.9849,
+    "dft1616": 0.95,
+    "per_tube_pct": {
+      "17": 1.0042,
+      "28": 0.9392,
+      "36": 0.9275,
+      "39": 0.9289
+    },
+    "wins_vs_v2": 4,
+    "wins_vs_eden": 4
+  }
+}

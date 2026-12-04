@@ -3,14 +3,14 @@
 > **Universal potentials can donate representations for electron-density response.**
 
 <p align="center">
-  <img src="assets/pxd_bridge_paradigm.png" alt="PxD-Bridge paradigm: frozen EqV3 OMat-G encoder donating dual-parity O(3) representations through DualParityBridge to EdenGNN-Uni density decoder, two-stage teacher-only and DFT-1584 training, and zero-calibration blind benchmark results" width="100%" />
+  <img src="assets/fig1_architecture.png" alt="PxD-Bridge architecture: frozen EqV3 OMat-G blocks 2, 4, and Norm (7) extracting dual-parity representations X+ and X- through the Dual-parity Bridge into EdenGNN-Uni Conv. 3" width="56%" />
 </p>
 
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
 
 Version **2.1.1** refines the fine-tuning optimizer (`pxd-finetune`) with unbiased stratified uniform + Horvitz–Thompson importance voxel sampling, control-variate charge-neutrality regularization, automatic mini-batch gradient accumulation (`--grad-accum`), decoupled L2-SP anchor decay toward the pretrained weights (`weight_decay=0.0`), and a VASP `CHGCAR` negative-scale Cartesian coordinate fix, built on top of the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoints (**`DFT-1584`** [recommended, `v2.1.1`, all 87/87 elements] and `DFT-1544`). Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies *Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*. The [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) includes the installable Python wheel (`pxd-predict` + `pxd-finetune`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained with `v2.1.1` across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
 
 ## What's new in v2.1.x
 
@@ -160,39 +160,38 @@ pxd-finetune \
   - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8263%** (`-1.6511 pp`, `-47.5%` relative; improved over `v2.1.0`'s `1.8844%`).
   - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, auto `grad_accum=6`, 1 L40): mean $E_\rho$ dropped monotonically from **3.3715%** to **1.5284%** (`-1.8431 pp`, `-54.7%` relative; improved over `v2.1.0`'s `1.5886%`), with unseen-element (`W`) embeddings preserved bitwise identically.
 
-## Optional real-DFT fine-tuned checkpoints (`DFT-1584` & `DFT-1544`)
+## Optional real-DFT fine-tuned checkpoint (`DFT-1616`)
 
-Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 bulk crystals with zero DFT density labels), the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) provides two optional real-DFT fine-tuned checkpoints starting from the bundled `v2.0.0` weights (EqV3 OMat-G frozen, `--scope joint`):
+Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 MP structures with zero DFT density labels), the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1) provides the optional **`DFT-1616`** real-DFT fine-tuned checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`), fine-tuned from `v2.0.0` with EqV3 OMat-G frozen (`--scope joint`, `v2.1.1` unbiased optimizer: `grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs).
 
-- **`DFT-1584` (recommended, `pxd-bridge-eqv3-edengnn-dft1584.pt`)**: fine-tuned with the **`v2.1.1`** unbiased optimizer (`grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs) on **1,584 archived nonmagnetic PAW-PBE VASP `CHGCAR` grids** (1,544 non-W + 40 W crystals) covering **all 87 / 87** EdenGNN training elements (disjoint by MP ID and geometry from all blind test sets).
-- **`DFT-1544` (`pxd-bridge-eqv3-edengnn-dft1544.pt`)**: earlier `v2.1.0` run on the 1,544 non-W crystals (86 elements, 8 epochs), retained for transparent comparison.
+The 1,616 real nonmagnetic PAW-PBE VASP `CHGCAR` grids (**1,544** non-W base + **40** W bulk + **32** low-dimensional / vacuum structures: 15 $\ge 10\text{ Å}$ vacuum 2D sheets, 7 layered 2D crystals, and 10 1D chains including 3 vacuum chains) cover **all 87 / 87** EdenGNN training elements (46 W structures total) while matching the 2D/1D/vacuum dimensionality proportions of the official 50,000-structure EdenGNN training set, and are strictly disjoint by MP ID and geometry from all blind test sets.
 
-| Zero-calibration benchmark | Observable | EdenGNN-Uni | Teacher-only (`v2.0.0`) | `DFT-1544` (`v2.1.0`) | **`DFT-1584` (`v2.1.1`)** | `DFT-1584` wins vs. `v2.0.0` | `DFT-1584` wins vs. `DFT-1544` | `DFT-1584` wins vs. Eden |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Full `bulk1000` (1,000, zero exclusions)** | Total density $E_\rho$ | 1.2309% | 1.2253% | 1.1384% | **1.1107%** | **899 / 1,000** (`-0.1146 pp`) | **762 / 1,000** (`-0.0277 pp`) | **804 / 1,000** |
-| — 965 non-W bulk crystals | Total density $E_\rho$ | 1.2463% | 1.2407% | 1.1524% | **1.1246%** | **872 / 965** | **741 / 965** | **780 / 965** |
-| — **35 W-containing crystals** | Total density $E_\rho$ | 0.8087% | 0.7994% | 0.7511% | **0.7272%** | **27 / 35** (`-0.0722 pp`) | **21 / 35** (`-0.0239 pp`) | **24 / 35** |
-| **`strain100` (100 pairs)** | Unstrained $E_\rho(0)$ | 1.1433% | 1.0483% | 0.9172% | **0.9067%** | 72 / 100 | 54 / 100 | 73 / 100 |
-| | Strained $E_\rho(u)$ | 1.4017% | 1.2341% | 1.0582% | **1.0405%** | **83 / 100** | 52 / 100 | **89 / 100** |
-| | Redistribution $E_{\Delta,N_e}$ | 0.7390% | 0.5937% | 0.5006% | **0.4960%** | **93 / 100** | 54 / 100 | **90 / 100** |
-| **Extended 578 pairs (79 elements)** | Unperturbed $E_\rho(0)$ | 0.6845% | 0.6755% | 0.5713% | **0.5417%** | **516 / 578** (`89.3%`) | **436 / 578** (`-0.0296 pp`) | **459 / 578** |
-| | Perturbed $E_\rho(u)$ | 0.8352% | 0.7726% | 0.6340% | **0.6057%** | **543 / 578** (`93.9%`) | **431 / 578** (`-0.0283 pp`) | **526 / 578** |
-| | **Redistribution $E_{\Delta,N_e}$** | 0.4652% | 0.3829% | 0.3049% | **0.3006%** | **566 / 578** (`97.9%`) | **349 / 578** (`-0.0042 pp`) | **572 / 578** (`99.0%`) |
-| | Relative $E_{\Delta,\mathrm{rel}}$ | 5.6462% | 4.6957% | 3.7503% | **3.6975%** | **566 / 578** | **349 / 578** | **572 / 578** |
-| — Lattice strain (290 pairs) | $E_{\Delta,N_e}$ | 0.3938% | 0.3338% | 0.2645% | **0.2607%** | **282 / 290** (`97.2%`) | **167 / 290** | **285 / 290** (`147/147` comp.) |
-| — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | 0.3456% | **0.3409%** | **284 / 288** (`98.6%`) | **182 / 288** | **287 / 288** (`99.7%`) |
-| **Four MoS₂ nanotubes** | **Total density $E_\rho$** | 1.0408% | 0.9849% | 1.1428% | **0.9731%** | **3 / 4** (`-0.0118 pp`) | **4 / 4** (`-0.1697 pp`) | **4 / 4** (`100%`) |
+| Zero-calibration benchmark | Observable | EdenGNN-Uni | Teacher-only (`v2.0.0`) | **`DFT-1616` (`v2.1.1`)** | `DFT-1616` wins vs. `v2.0.0` | `DFT-1616` wins vs. Eden |
+|---|---|---:|---:|---:|---:|---:|
+| **Full `bulk1000` (1,000, zero exclusions)** | Total density $E_\rho$ | 1.2309% | 1.2253% | **1.1077%** | **912 / 1,000** (`-0.1176 pp`) | **807 / 1,000** |
+| — 965 non-W bulk crystals | Total density $E_\rho$ | 1.2463% | 1.2407% | **1.1220%** | **877 / 965** | **776 / 965** |
+| — **35 W-containing crystals** | Total density $E_\rho$ | 0.8087% | 0.7994% | **0.7122%** | **35 / 35** (`100%`, `-0.0872 pp`) | **31 / 35** |
+| **`strain100` (100 pairs)** | Unstrained $E_\rho(0)$ | 1.1433% | 1.0483% | **0.8706%** | **79 / 100** | **77 / 100** |
+| | Strained $E_\rho(u)$ | 1.4017% | 1.2341% | **1.0175%** | **84 / 100** | **89 / 100** |
+| | Redistribution $E_{\Delta,N_e}$ | 0.7390% | 0.5937% | **0.4928%** | **93 / 100** | **91 / 100** |
+| **Extended 578 pairs (79 elements)** | Unperturbed $E_\rho(0)$ | 0.6845% | 0.6755% | **0.5370%** | **516 / 578** (`89.3%`) | **455 / 578** |
+| | Perturbed $E_\rho(u)$ | 0.8352% | 0.7726% | **0.6019%** | **543 / 578** (`93.9%`) | **522 / 578** |
+| | **Redistribution $E_{\Delta,N_e}$** | 0.4652% | 0.3829% | **0.3002%** | **565 / 578** (`97.8%`) | **572 / 578** (`99.0%`) |
+| | Relative $E_{\Delta,\mathrm{rel}}$ | 5.6462% | 4.6957% | **3.6920%** | **565 / 578** | **572 / 578** |
+| — Lattice strain (290 pairs) | $E_{\Delta,N_e}$ | 0.3938% | 0.3338% | **0.2599%** | **281 / 290** (`96.9%`) | **285 / 290** (`98.3%`) |
+| — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | **0.3407%** | **284 / 288** (`98.6%`) | **287 / 288** (`99.7%`) |
+| **Four MoS₂ nanotubes (OOD vacuum)** | **Total density $E_\rho$** | 1.0408% | 0.9849% | **0.9500%** | **4 / 4** (`100%`, `-0.0349 pp`) | **4 / 4** (`100%`) |
 
-With the `v2.1.1` unbiased fine-tuning fixes and 40 added W structures, **`DFT-1584` achieves a clean sweep across every single blind benchmark**—eliminating `DFT-1544`'s degradation on vacuum-embedded MoS₂ nanotubes (`1.1428%` → **`0.9731%`**, surpassing even teacher-only `v2.0.0`'s `0.9849%`), cutting `bulk1000` error to **`1.1107%`** (`899/1,000` vs. teacher-only, `762/1,000` vs. `DFT-1544`), lowering the 35 held-out W crystals to **`0.7272%`** (median `0.6254%`), breaking below `0.50%` on `strain100` (`0.4960%`), and winning **99.0% (572 / 578)** against `EdenGNN-Uni` on `periodic578` charge redistribution (**79 / 79** elements better than teacher-only, **58 / 79** better than `DFT-1544`).
+**`DFT-1616` sweeps every blind benchmark across bulk, strained/rattled, tungsten-containing, and vacuum-bearing geometries**—cutting `bulk1000` to **`1.1077%`** (`912 / 1,000` vs. `v2.0.0`, **`35 / 35` = 100%** on held-out W crystals at **`0.7122%`**), reaching **`0.4928%`** on `strain100` redistribution, winning **99.0% (572 / 578)** against `EdenGNN-Uni` across **79 / 79** elements on `periodic578` (`0.3002%`), and lowering all four vacuum-embedded MoS₂ nanotubes to **`0.9500%`** (`1.0042%`, `0.9392%`, `0.9275%`, `0.9289%`; `4 / 4` vs. both `v2.0.0` and `EdenGNN-Uni`).
 
-Full per-structure, per-pair, and per-element archives are in [`benchmarks/dft1584/`](benchmarks/dft1584) ([bulk1000_scores.csv](benchmarks/dft1584/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1584/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1584/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1584/periodic578_by_element.csv), [tubes.json](benchmarks/dft1584/tubes.json), [summary.json](benchmarks/dft1584/summary.json)) alongside [`benchmarks/dft1544/`](benchmarks/dft1544).
+Full per-structure, per-pair, and per-element archives are in [`benchmarks/dft1616/`](benchmarks/dft1616) ([bulk1000_scores.csv](benchmarks/dft1616/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1616/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1616/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1616/periodic578_by_element.csv), [tubes.json](benchmarks/dft1616/tubes.json), [summary.json](benchmarks/dft1616/summary.json)).
 
-To run inference with `DFT-1584` after downloading `pxd-bridge-eqv3-edengnn-dft1584.pt` from the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1):
+To run inference with `DFT-1616` after downloading `pxd-bridge-eqv3-edengnn-dft1616.pt` from the [v2.1.1 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1):
 
 ```bash
 pxd-predict POSCAR prediction.npz \
   --eqv3 omat24_gradient.pt \
-  --weights pxd-bridge-eqv3-edengnn-dft1584.pt \
+  --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
   --potcar POTCAR --grid 48 48 48
 ```
 
@@ -201,8 +200,7 @@ pxd-predict POSCAR prediction.npz \
 | Artifact | SHA-256 |
 |---|---|
 | Included v2.0.0 teacher-only dual-parity bridge and decoder | `10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45` |
-| Optional DFT-1584 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1584.pt`, recommended) | `8982779ad150f016d64e99a3a89a92a6df83019cc5f386bce3e7f33d0cbdf1c0` |
-| Optional DFT-1544 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1544.pt`) | `2c73c3da2a32fea35930024951992b561d24cc4f00c535f79d3526ed89b23489` |
+| Optional DFT-1616 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1616.pt`, recommended) | `9ca1b78fcc28ed005771e2a715d79635a62d596ccc630d4b17b21bff812ae5d2` |
 | Frozen EqV3 OMat-G encoder | `1c4b9139c1a14094ed724c3addd584ce07afaf0032e1ec77490d2c60ed8b8a2b` |
 | EdenGNN-Uni VASP pseudo-density teacher used in training | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
 
@@ -218,4 +216,4 @@ We are deeply grateful to the **EdenGNN team** for their extraordinary commitmen
 
 ## License
 
-PxD-Bridge code and the released bridge/decoder checkpoints (`v2.0.0`, `DFT-1584`, `DFT-1544`) are released under the [MIT License](LICENSE). The accompanying upstream EdenGNN notice is preserved in [licenses/EdenGNN-MIT.txt](licenses/EdenGNN-MIT.txt). The separately supplied EquiformerV3 OMat-G encoder checkpoint remains subject to its upstream license terms.
+PxD-Bridge code and the released bridge/decoder checkpoints (`v2.0.0`, `DFT-1616`) are released under the [MIT License](LICENSE). The accompanying upstream EdenGNN notice is preserved in [licenses/EdenGNN-MIT.txt](licenses/EdenGNN-MIT.txt). The separately supplied EquiformerV3 OMat-G encoder checkpoint remains subject to its upstream license terms.
