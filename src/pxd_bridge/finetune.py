@@ -7,6 +7,7 @@ the pretrained v2.0.0 checkpoint.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import time
@@ -24,7 +25,7 @@ from .density import (
     load_bridge_decoder,
     prepare_atoms,
 )
-from .encoder import Encoder
+from .encoder import OMAT_SHA256, Encoder
 from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
 
 
@@ -60,6 +61,10 @@ class FinetuneConfig:
     neutrality_weight: float = 0.1
     grad_accum: int = 0  # 0 -> auto min(8, len(train_samples))
     grad_clip: float = 1.0
+    warmup_steps: int = -1  # <0 -> legacy auto min(max(1, total_opt_steps // 10), 20)
+    feature_cache_dir: Path | None = None
+    replay_samples: list[SampleSpec] | None = None
+    replay_ratio: float = 0.3
     seed: int = 42
     device: str = "cuda"
     eval_every: int = 1
@@ -67,15 +72,122 @@ class FinetuneConfig:
     metrics_out: Path | None = None
 
 
+def _geometry_cache_key(atoms) -> str:
+    """Deterministic SHA-256 prefix over wrapped atomic numbers, positions, and cell."""
+    h = hashlib.sha256()
+    h.update(OMAT_SHA256.encode("ascii"))
+    h.update(np.ascontiguousarray(atoms.numbers, dtype=np.int64).tobytes())
+    h.update(np.ascontiguousarray(np.round(atoms.positions, 6), dtype=np.float64).tobytes())
+    h.update(np.ascontiguousarray(np.round(atoms.cell.array, 6), dtype=np.float64).tobytes())
+    return h.hexdigest()[:24]
+
+
+def _select_stratified_replay(
+    replay_samples: list["_CachedSample"], count: int, rng: np.random.Generator
+) -> list[int]:
+    """Select `count` replay indices prioritizing full element coverage before uniform fill."""
+    n = len(replay_samples)
+    if count <= 0 or n == 0:
+        return []
+    if count >= n:
+        return rng.permutation(n).tolist()
+
+    by_elem: dict[int, list[int]] = {}
+    for idx, s in enumerate(replay_samples):
+        for z_val in s.unique_elements:
+            by_elem.setdefault(z_val, []).append(idx)
+
+    # Cover rarest elements first so cold elements are never dropped during continual replay.
+    elem_order = sorted(by_elem.keys(), key=lambda z_val: (len(by_elem[z_val]), float(rng.random())))
+    chosen: set[int] = set()
+    for z_val in elem_order:
+        if len(chosen) >= count:
+            break
+        cands = by_elem[z_val]
+        if any(i in chosen for i in cands):
+            continue
+        chosen.add(int(cands[int(rng.integers(0, len(cands)))]))
+
+    if len(chosen) < count:
+        remaining = [i for i in range(n) if i not in chosen]
+        extra = rng.choice(remaining, size=count - len(chosen), replace=False).tolist()
+        chosen.update(int(i) for i in extra)
+
+    out = list(chosen)
+    rng.shuffle(out)
+    return out
+
+
+class _LazyEncoder:
+    """Defers loading frozen EqV3 OMat-G onto GPU until the first feature-cache miss."""
+
+    def __init__(self, eqv3_path: Path, device: torch.device):
+        self.eqv3_path = eqv3_path
+        self.device = device
+        self._enc: Encoder | None = None
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    def encode(self, atoms, cache_dir: Path | None = None):
+        cache_path = None
+        if cache_dir is not None:
+            cache_dir = Path(cache_dir)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_path = cache_dir / f"{_geometry_cache_key(atoms)}.pt"
+            if cache_path.is_file():
+                saved = torch.load(cache_path, map_location="cpu", weights_only=True)
+                if saved.get("eqv3") == OMAT_SHA256 and saved["x7"].shape[0] == len(atoms):
+                    self.cache_hits += 1
+                    return (
+                        (saved["x2"], saved["x4"], saved["x7"]),
+                        (
+                            saved["x2_odd"].float(),
+                            saved["x4_odd"].float(),
+                            saved["x7_odd"].float(),
+                        ),
+                    )
+
+        if self._enc is None:
+            self._enc = Encoder(self.eqv3_path, self.device)
+        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self._enc(atoms)
+        self.cache_misses += 1
+        even_cpu = (x2.detach().cpu(), x4.detach().cpu(), x7.detach().cpu())
+        odd_cpu = (x2_odd.detach().cpu(), x4_odd.detach().cpu(), x7_odd.detach().cpu())
+        if cache_path is not None:
+            tmp = cache_path.with_suffix(".pt.tmp")
+            torch.save(
+                dict(
+                    eqv3=OMAT_SHA256,
+                    x2=even_cpu[0],
+                    x4=even_cpu[1],
+                    x7=even_cpu[2],
+                    x2_odd=odd_cpu[0].half(),
+                    x4_odd=odd_cpu[1].half(),
+                    x7_odd=odd_cpu[2].half(),
+                ),
+                tmp,
+            )
+            tmp.replace(cache_path)
+        return even_cpu, odd_cpu
+
+    def close(self):
+        if self._enc is not None:
+            del self._enc
+            self._enc = None
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+
+
 class _CachedSample:
     def __init__(
         self,
         spec: SampleSpec,
-        encoder: Encoder,
+        encoder,
         rng: np.random.Generator,
         importance_fraction: float,
         holdout_voxels_frac: float,
         val_probes: int,
+        feature_cache_dir: Path | None = None,
     ):
         self.name = spec.name
         atoms_raw, total_rho = read_chgcar(spec.chgcar)
@@ -101,10 +213,14 @@ class _CachedSample:
         if not np.isfinite(delta).all():
             raise ValueError(f"Nonfinite deformation density in {spec.name}")
 
-        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder(atoms)
+        if isinstance(encoder, _LazyEncoder):
+            (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder.encode(atoms, feature_cache_dir)
+        else:
+            (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder(atoms)
         z, pos, edge, vec = build_graph_inputs(atoms, torch.device("cpu"))
 
         self.atoms = atoms
+        self.unique_elements = tuple(sorted(set(int(v) for v in atoms.numbers.tolist())))
         self.shape = np.asarray(shape, dtype=int)
         self.vol = vol
         self.nelect = nelect
@@ -300,36 +416,65 @@ def finetune(config: FinetuneConfig):
     train_specs, val_specs, voxel_holdout = _split_specs(
         config.samples, config.val_mode, config.val_fraction, rng
     )
+    replay_specs = list(config.replay_samples) if config.replay_samples else []
     print(
         f"[pxd-finetune] scope={config.scope} train_structures={len(train_specs)} "
-        f"val_structures={len(val_specs)} voxel_holdout={voxel_holdout} device={device}",
+        f"replay_pool={len(replay_specs)} val_structures={len(val_specs)} "
+        f"voxel_holdout={voxel_holdout} device={device}",
         flush=True,
     )
 
-    # 1. Cache frozen EqV3 features once per structure, then release EqV3 memory.
+    # 1. Cache frozen EqV3 features once per structure (reusing persistent disk cache if provided).
     t_cache = time.time()
-    encoder = Encoder(config.eqv3, device)
+    encoder = _LazyEncoder(config.eqv3, device)
     holdout_frac = config.val_fraction if voxel_holdout else 0.0
+    fcache = Path(config.feature_cache_dir) if config.feature_cache_dir is not None else None
     train_samples = [
         _CachedSample(
-            s, encoder, rng, config.importance_fraction, holdout_frac, config.val_probes
+            s,
+            encoder,
+            rng,
+            config.importance_fraction,
+            holdout_frac,
+            config.val_probes,
+            feature_cache_dir=fcache,
         )
         for s in train_specs
+    ]
+    replay_samples = [
+        _CachedSample(
+            s,
+            encoder,
+            rng,
+            config.importance_fraction,
+            holdout_frac,
+            config.val_probes,
+            feature_cache_dir=fcache,
+        )
+        for s in replay_specs
     ]
     val_samples = (
         train_samples
         if voxel_holdout
         else [
-            _CachedSample(s, encoder, rng, 0.0, 0.0, config.val_probes)
+            _CachedSample(
+                s,
+                encoder,
+                rng,
+                0.0,
+                0.0,
+                config.val_probes,
+                feature_cache_dir=fcache,
+            )
             for s in val_specs
         ]
     )
-    del encoder
-    if device.type == "cuda":
-        torch.cuda.empty_cache()
+    cache_hits, cache_misses = encoder.cache_hits, encoder.cache_misses
+    encoder.close()
     print(
-        f"[pxd-finetune] cached EqV3 features for {len(train_specs) + len(val_specs)} "
-        f"structure(s) in {time.time() - t_cache:.1f}s",
+        f"[pxd-finetune] cached EqV3 features for "
+        f"{len(train_specs) + len(replay_specs) + len(val_specs)} structure(s) "
+        f"in {time.time() - t_cache:.1f}s (disk hits={cache_hits}, computed={cache_misses})",
         flush=True,
     )
 
@@ -374,22 +519,33 @@ def finetune(config: FinetuneConfig):
         else None
     )
 
+    replay_per_pass = (
+        min(len(replay_samples), max(1, int(round(len(replay_samples) * float(config.replay_ratio)))))
+        if (replay_samples and config.replay_ratio > 0.0)
+        else 0
+    )
+    active_per_pass = len(train_samples) + replay_per_pass
     steps_per_epoch = (
         config.steps_per_epoch
         if config.steps_per_epoch > 0
-        else len(train_samples) * max(1, config.passes_per_epoch)
+        else active_per_pass * max(1, config.passes_per_epoch)
     )
     grad_accum = (
         max(1, config.grad_accum)
         if config.grad_accum > 0
-        else min(8, max(1, len(train_samples)))
+        else min(8, max(1, active_per_pass))
     )
     opt_steps_per_epoch = math.ceil(steps_per_epoch / grad_accum)
     total_opt_steps = max(1, config.epochs * opt_steps_per_epoch)
-    warmup_steps = min(max(1, total_opt_steps // 10), 20)
+    warmup_steps = (
+        min(config.warmup_steps, total_opt_steps)
+        if config.warmup_steps >= 0
+        else min(max(1, total_opt_steps // 10), 20)
+    )
     print(
         f"[pxd-finetune] trainable_params={n_trainable:,} grad_accum={grad_accum} "
-        f"opt_steps/ep={opt_steps_per_epoch}",
+        f"opt_steps/ep={opt_steps_per_epoch} warmup_steps={warmup_steps} "
+        f"replay_per_pass={replay_per_pass}/{len(replay_samples)}",
         flush=True,
     )
 
@@ -418,9 +574,17 @@ def finetune(config: FinetuneConfig):
         loss_sum = 0.0
         l1_sum = 0.0
 
+        # Build per-epoch structure schedule: 100% new train_samples + element-stratified replay.
+        all_pool = train_samples + replay_samples
+        n_new = len(train_samples)
         step_order = []
         while len(step_order) < steps_per_epoch:
-            step_order.extend(rng.permutation(len(train_samples)).tolist())
+            pass_ids = rng.permutation(n_new).tolist()
+            if replay_per_pass > 0:
+                r_ids = _select_stratified_replay(replay_samples, replay_per_pass, rng)
+                pass_ids.extend(n_new + i for i in r_ids)
+                rng.shuffle(pass_ids)
+            step_order.extend(pass_ids)
         step_order = step_order[:steps_per_epoch]
 
         for batch_start in range(0, steps_per_epoch, grad_accum):
@@ -429,7 +593,7 @@ def finetune(config: FinetuneConfig):
             opt.zero_grad(set_to_none=True)
 
             for s_idx in batch_ids:
-                sample = train_samples[s_idx]
+                sample = all_pool[s_idx]
                 pairs, target, n_unif, imp_w = sample.sample_train_probes(
                     config.probes_per_step, rng
                 )
@@ -552,8 +716,14 @@ def finetune(config: FinetuneConfig):
             voxel_holdout=voxel_holdout,
             epochs=config.epochs,
             grad_accum=grad_accum,
+            warmup_steps=warmup_steps,
             anchor_weight=config.anchor_weight,
             neutrality_weight=config.neutrality_weight,
+            replay_pool_size=len(replay_samples),
+            replay_per_pass=replay_per_pass,
+            replay_ratio=float(config.replay_ratio),
+            feature_cache_hits=cache_hits,
+            feature_cache_misses=cache_misses,
             best_epoch=best_epoch,
             pre_val_uniform_pct=pre_val_pct,
             post_val_uniform_pct=post_val_pct,
@@ -742,6 +912,37 @@ def main():
         default=0,
         help="Structures accumulated per optimizer step (0 -> auto min(8, n_train))",
     )
+    parser.add_argument(
+        "--warmup-steps",
+        type=int,
+        default=-1,
+        help="Linear LR warmup optimizer steps (<0 -> auto min(max(1, total_steps//10), 20))",
+    )
+    parser.add_argument(
+        "--feature-cache-dir",
+        type=Path,
+        default=None,
+        help="Optional persistent disk cache for frozen EqV3 features (skips recomputing old structures)",
+    )
+    replay_src = parser.add_mutually_exclusive_group()
+    replay_src.add_argument(
+        "--replay-manifest",
+        type=Path,
+        default=None,
+        help="Optional JSON manifest of previous training structures for continual experience replay",
+    )
+    replay_src.add_argument(
+        "--replay-data-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of previous VASP subfolders for continual experience replay",
+    )
+    parser.add_argument(
+        "--replay-ratio",
+        type=float,
+        default=0.3,
+        help="Fraction of replay pool mixed per pass via element-stratified sampling (default 0.3)",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
     parser.add_argument("--no-full-eval", action="store_true")
@@ -787,6 +988,12 @@ def main():
                 )
             )
 
+    replay_specs = None
+    if args.replay_manifest is not None:
+        replay_specs = _load_manifest(args.replay_manifest)
+    elif args.replay_data_dir is not None:
+        replay_specs = _discover_data_dir(args.replay_data_dir)
+
     cfg = FinetuneConfig(
         eqv3=args.eqv3,
         output=args.output,
@@ -807,6 +1014,10 @@ def main():
         rmse_weight=args.rmse_weight,
         neutrality_weight=args.neutrality_weight,
         grad_accum=args.grad_accum,
+        warmup_steps=args.warmup_steps,
+        feature_cache_dir=args.feature_cache_dir,
+        replay_samples=replay_specs,
+        replay_ratio=args.replay_ratio,
         seed=args.seed,
         device=args.device,
         full_grid_eval=not args.no_full_eval,

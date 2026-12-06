@@ -1,4 +1,4 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.0
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.1
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
 [![Release](https://img.shields.io/badge/release-v2.3.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)
@@ -13,11 +13,13 @@
 
 PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It grafts frozen representations from a universal interatomic potential trained on over 100 million energies and forces (EqV3 OMat-G) onto a universal electron-density decoder (EdenGNN-Uni) through a dual-parity $O(3)$-equivariant interface.
 
-Version **2.3.0** adds the **full-depth (7-block) $O(3)$-equivariant Attention-Residual attribution probe** (`pxd_bridge.attnres`, `Encoder.extract_all_depths`, `Predictor.probe_attention`, and auto-detected `pxd-predict --weights` support) together with the complete **100-pair downstream VASP non-SCF band-structure (`ICHARG=11`) and SCF restart (`ICHARG=1`) benchmarks** (`benchmarks/band_scf_100/`) and **Extended Data Fig. 1** reproduction scripts (`analysis/depth_attnres/`), building on **2.2.0** pure-Python VASP `CHGCAR(.gz)` + PAW augmentation export, **2.1.1** unbiased Horvitz–Thompson fine-tuning (`pxd-finetune`), and the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
+Version **2.3.1** introduces **`pxd-continual` (Beta)**—a memory-mapped **Sample Bank + Warmup–Stable–Decay (WSD) + EMA** continual universal pretraining engine for incrementally scaling `PxD-Bridge` across growing VASP `CHGCAR` collections without full-dataset retraining or recency bias (plus persistent `--feature-cache-dir` and rare-element-stratified `--replay-manifest` support in `pxd-finetune`). It builds directly on **2.3.0**'s **full-depth (7-block) $O(3)$-equivariant Attention-Residual attribution probe** (`pxd_bridge.attnres`, `Encoder.extract_all_depths`, `Predictor.probe_attention`, and auto-detected `pxd-predict --weights` support) together with the complete **100-pair downstream VASP non-SCF band-structure (`ICHARG=11`) and SCF restart (`ICHARG=1`) benchmarks** (`benchmarks/band_scf_100/`) and **Extended Data Fig. 1** reproduction scripts (`analysis/depth_attnres/`), **2.2.0** pure-Python VASP `CHGCAR(.gz)` + PAW augmentation export, **2.1.1** unbiased Horvitz–Thompson fine-tuning (`pxd-finetune`), and the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
 This software accompanies [*Universal Interatomic Potentials Already Know Electron Density*](https://arxiv.org/abs/2611.41300). The [v2.3.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0) includes the installable Python wheel (`pxd-predict`, `pxd-finetune`, `pxd-npz2chgcar`), the bundled zero-DFT distilled **`PxD-Distill (zero-DFT)`** weights (`v2.0.0`), the universal real-DFT fine-tuned **`PxD-Bridge-Uni`** checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`, trained across all 87/87 elements and matching official 2D/1D/vacuum dimensionality proportions in 2.83 h on a single NVIDIA L40 GPU), and the three 7-block `AttnRes` attribution probe checkpoints. Supply the original EqV3 OMat-G encoder checkpoint separately.
 
-## What's new in v2.3.0, v2.2.0 & v2.1.x
+## What's new in v2.3.x, v2.2.0 & v2.1.x
+
+- **Continual universal pretraining engine (`pxd-continual`, Beta)**: Scales universal `PxD-Bridge` checkpoints incrementally as new VASP `CHGCAR` batches arrive (`pxd-continual ingest | train | status`) via a geometry-deduplicated `mmap` Sample Bank (< 1 s startup and < 4 GB RAM at $10^4+$ structures), AdamW momentum trunk persistence (`trunk.pt`), new-batch oversampling during the Stable phase, and unbiased full-bank Cooldown + adaptive EMA export (`pxd-predict`-compatible release weights). `pxd-finetune` also gains `--feature-cache-dir`, `--replay-manifest` / `--replay-data-dir`, `--replay-ratio`, and `--warmup-steps`.
 
 - **Full-depth $O(3)$-equivariant Attention-Residual probe (`pxd_bridge.attnres`)**: Replaces the fixed 3-layer B7-anchored readout with a 7-block multi-head depth-attention readout (`AttnResBridge` / `EquivariantAttnResReadout`) across all seven EqV3 OMat-G blocks (`B1..B7`) and nine active parity–degree irreps (`0e..4o`), preserving exact $O(3)$ equivariance and zero-norm stability at high-symmetry Wyckoff sites. Supported natively in `Predictor(..., weights=...)`, `Predictor.probe_attention(atoms)`, and `pxd-predict --weights`.
 - **100-pair downstream VASP non-SCF band-structure & SCF benchmarks (`benchmarks/band_scf_100/`)**: Complete zero-exclusion evaluations across 100 unperturbed and 100 matched perturbed bulk crystals (57 strain + 43 rattle, 68 elements) plus out-of-distribution $n=17$ MoS₂ 1D bands. `PxD-Bridge-Uni` cuts perturbed non-SCF band MAE by **26.0%** (`68.9` vs. `93.1 meV`, `-35.9%` on rattled crystals), paired band-gap-shift $|\Delta E_g|$ MAE by **33.2%** (`70.6` vs. `105.7 meV`, $R=0.955$), and MoS₂ nanotube aligned 1D band MAE threefold (`6.0` vs. `18.0 meV`).
@@ -180,6 +182,32 @@ pxd-finetune \
 - **Verified `v2.1.1` GPU sanity benchmarks** (unseen perturbed geometries from the extended blind set):
   - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8263%** (`-1.6511 pp`, `-47.5%` relative; improved over `v2.1.0`'s `1.8844%`).
   - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, auto `grad_accum=6`, 1 L40): mean $E_\rho$ dropped monotonically from **3.3715%** to **1.5284%** (`-1.8431 pp`, `-54.7%` relative; improved over `v2.1.0`'s `1.5886%`), with unseen-element (`W`) embeddings preserved bitwise identically.
+
+## Continual universal pretraining (Beta)
+
+> **Beta / Experimental**: `pxd-continual` is designed for **continually scaling a universal foundation checkpoint** across growing multi-element VASP `CHGCAR` repositories (e.g., `1.6k → 5k → 50k` structures) without retraining from scratch on old batches. For few-shot adaptation to a specific material family or interface, use `pxd-finetune` above. Bank on-disk metadata may evolve in future minor releases.
+
+Unlike domain fine-tuning (`pxd-finetune`), `pxd-continual` combines a **geometry-deduplicated memory-mapped Sample Bank** with a **Warmup–Stable–Decay (WSD) + adaptive EMA** schedule:
+1. **`ingest`**: Computes `delta = rho - SAD`, frozen EqV3 dual-parity features, and compact Horvitz–Thompson importance pools once per new VASP structure, storing `delta.npy` for on-demand `mmap` streaming (< 1 s startup and constant < 4 GB RAM at $10^4+$ structures). Existing geometries are skipped automatically by 24-hex SHA-256 geometry fingerprint.
+2. **`train` (Stable → Unbiased Cooldown + EMA)**:
+   - **Stable / Assimilate phase**: Automatically detects newly ingested `--batch-tag` cohorts (`--new-weight 3.0`) mixed with rare-element-balanced replay from the historical bank, then snapshots `trunk.pt` (**live weights + EMA + AdamW `m, v` moments**) *before* LR decay so future batches resume seamlessly without global L2-SP capacity caps.
+   - **Unbiased Cooldown phase**: Forks in-memory from `trunk.pt`, switches to strictly uniform full-bank sampling (`new_weight = 1.0`, eliminating recency bias), cosine-decays LR, and exports adaptive-EMA weights directly compatible with `pxd-predict --weights`.
+
+```bash
+# 1. Initialize or append new VASP CHGCAR batches into the persistent Sample Bank
+pxd-continual ingest --bank ./dft_bank --eqv3 omat24_gradient.pt \
+  --batch-tag batch_2027_01 --data-dir ./new_vasp_runs
+
+# 2. Continual WSD update (resumes warm trunk.pt if present) + unbiased EMA release export
+pxd-continual train --bank ./dft_bank \
+  --resume-trunk ./trunk.pt --trunk-out ./trunk.pt \
+  --base-weights pxd-bridge-eqv3-edengnn-dft1616.pt \
+  -o ./pxd-bridge-uni-next.pt \
+  --stable-steps 600 --cooldown-steps 200 --device cuda
+
+# 3. Inspect Sample Bank size, batch breakdown, and periodic-table coverage
+pxd-continual status --bank ./dft_bank
+```
 
 ## Universal real-DFT checkpoint (`PxD-Bridge-Uni` / `dft1616`)
 

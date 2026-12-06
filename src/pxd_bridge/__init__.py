@@ -1,3 +1,3 @@
-"""Potential–Density Bridge inference, fine-tuning, and depth-attention probing."""
+"""Potential–Density Bridge inference, fine-tuning, continual scaling, and depth-attention probing."""
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
