@@ -110,6 +110,15 @@ def compute_sad_from_potcar(atoms, shape, potcar_path):
     return atomic_superposition(atoms.cell.array, frac, atoms.numbers, shape, splines)
 
 
+def _strip_vasp_comment(line: str) -> str:
+    """Strip inline VASP comments introduced by `!`, `#`, or `%`."""
+    for sep in ("!", "#", "%"):
+        idx = line.find(sep)
+        if idx != -1:
+            line = line[:idx]
+    return line.strip()
+
+
 def read_chgcar(path):
     """Fast reader for plain or gzipped VASP CHGCAR files.
 
@@ -119,8 +128,11 @@ def read_chgcar(path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="latin1") as f:
         _comment = next(f)
-        scale_tokens = [float(x) for x in next(f).split()]
-        lat = np.array([list(map(float, next(f).split()[:3])) for _ in range(3)], dtype=np.float64)
+        scale_tokens = [float(x) for x in _strip_vasp_comment(next(f)).split()]
+        lat = np.array(
+            [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(3)],
+            dtype=np.float64,
+        )
         if len(scale_tokens) == 1:
             scale = scale_tokens[0]
             if scale == 0.0:
@@ -142,7 +154,7 @@ def read_chgcar(path):
                 f"Expected 1 or 3 scale factors on line 2 of {path}, got {len(scale_tokens)}"
             )
         lat = lat * scale_vec[None, :]
-        line5 = next(f).split()
+        line5 = _strip_vasp_comment(next(f)).split()
         # VASP 5+ has element symbols on line 5, counts on line 6
         try:
             counts = list(map(int, line5))
@@ -151,21 +163,21 @@ def read_chgcar(path):
             if "VASP4-style" in str(exc):
                 raise
             symbols = line5
-            counts = list(map(int, next(f).split()))
+            counts = list(map(int, _strip_vasp_comment(next(f)).split()))
         if len(symbols) != len(counts):
             raise ValueError(f"Species/count mismatch in {path}: {symbols} vs {counts}")
         numbers = [atomic_numbers[s] for s, c in zip(symbols, counts) for _ in range(c)]
         natoms = len(numbers)
 
-        coord_line = next(f)
-        if coord_line.lstrip().lower().startswith("s"):
-            coord_line = next(f)
-        is_direct = coord_line.lstrip().lower().startswith("d")
-        is_cart = coord_line.lstrip().lower().startswith(("c", "k"))
+        coord_line = _strip_vasp_comment(next(f))
+        if coord_line.lower().startswith("s"):
+            coord_line = _strip_vasp_comment(next(f))
+        is_direct = coord_line.lower().startswith("d")
+        is_cart = coord_line.lower().startswith(("c", "k"))
         if not (is_direct or is_cart):
             raise ValueError(f"Unexpected coordinate mode in {path}: {coord_line!r}")
         coords = np.array(
-            [list(map(float, next(f).split()[:3])) for _ in range(natoms)],
+            [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(natoms)],
             dtype=np.float64,
         )
         if is_direct:
@@ -175,9 +187,9 @@ def read_chgcar(path):
             atoms = Atoms(numbers=numbers, positions=coords, cell=lat, pbc=True)
 
         line = next(f)
-        while not line.strip():
+        while not _strip_vasp_comment(line):
             line = next(f)
-        shape = tuple(map(int, line.split()[:3]))
+        shape = tuple(map(int, _strip_vasp_comment(line).split()[:3]))
         n = math.prod(shape)
         if len(shape) != 3 or n <= 0:
             raise ValueError(f"Invalid FFT grid shape {shape} in {path}")

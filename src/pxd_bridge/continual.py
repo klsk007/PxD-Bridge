@@ -51,6 +51,8 @@ from .finetune import (
 from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
 
 IMP_POOL_SIZE = 65536
+DEFAULT_BRIDGE_LR = 5e-5
+DEFAULT_DECODER_LR = 8e-6
 
 
 def _atomic_write_json(path: Path, obj):
@@ -130,7 +132,7 @@ def ingest_to_bank(
                 raise ValueError(f"Sample {name} requires either sad_chgcar or potcar")
         else:
             name, d = payload
-            split = "train"
+            split = "auto"
             with np.load(d / "geometry.npz", allow_pickle=False) as g:
                 atoms_raw = Atoms(numbers=g["numbers"], positions=g["positions"], cell=g["cell"], pbc=True)
             total_rho = np.load(d / "total.npy", mmap_mode="r", allow_pickle=False)
@@ -141,8 +143,10 @@ def ingest_to_bank(
         key = _geometry_cache_key(atoms)
         sdir = samples_root / key
         if key in known and (sdir / "features.pt").is_file() and (sdir / "delta.npy").is_file():
-            if known[key].get("split", "auto") != split:
+            if split in ("train", "val"):
                 known[key]["split"] = split
+            elif "split" not in known[key]:
+                known[key]["split"] = "auto"
             skipped += 1
             continue
 
@@ -527,8 +531,8 @@ def train_continual_wsd(
     grad_accum: int = 8,
     probes_per_step: int = 1024,
     importance_fraction: float = 0.5,
-    lr: float = 5e-5,
-    decoder_lr: float = 8e-6,
+    lr: float | None = None,
+    decoder_lr: float | None = None,
     ema_decay: float = 0.995,
     focus_batches: list[str] | None = None,
     new_weight: float = 3.0,
@@ -592,21 +596,30 @@ def train_continual_wsd(
     bridge.requires_grad_(train_bridge)
     decoder.requires_grad_(train_decoder)
 
+    init_lr = float(DEFAULT_BRIDGE_LR if lr is None else lr)
+    init_dlr = (
+        float(DEFAULT_DECODER_LR if decoder_lr is None else decoder_lr)
+        if scope == "joint"
+        else init_lr
+    )
+    override_lrs: list[float | None] = []
     param_groups = []
     if train_bridge:
-        param_groups.append(dict(params=list(bridge.parameters()), lr=lr, base_lr=lr))
+        param_groups.append(dict(params=list(bridge.parameters()), lr=init_lr, base_lr=init_lr))
+        override_lrs.append(float(lr) if lr is not None else None)
     if train_decoder:
-        dlr = decoder_lr if scope == "joint" else lr
-        param_groups.append(dict(params=list(decoder.parameters()), lr=dlr, base_lr=dlr))
+        param_groups.append(dict(params=list(decoder.parameters()), lr=init_dlr, base_lr=init_dlr))
+        dec_override = decoder_lr if scope == "joint" else lr
+        override_lrs.append(float(dec_override) if dec_override is not None else None)
     trainable_params = [p for g in param_groups for p in g["params"] if p.requires_grad]
 
-    target_lrs = [float(g["base_lr"]) for g in param_groups]
     opt = torch.optim.AdamW(param_groups, weight_decay=0.0)
     if trunk_state is not None and trunk_state.get("scope") == scope and "optimizer" in trunk_state:
         opt.load_state_dict(trunk_state["optimizer"])
-        for g, new_lr in zip(opt.param_groups, target_lrs):
-            g["base_lr"] = new_lr
-            g["lr"] = new_lr
+        for g, ov_lr in zip(opt.param_groups, override_lrs):
+            if ov_lr is not None:
+                g["base_lr"] = ov_lr
+            g["lr"] = g["base_lr"]
 
     eval_keys = bank.select_eval_keys(eval_structures, np.random.default_rng(seed))
     pre_val = _eval_bank_keys(bank, eval_keys, bridge, decoder, dev)
@@ -835,8 +848,18 @@ def main():
     p_tr.add_argument("--grad-accum", type=int, default=8)
     p_tr.add_argument("--probes", type=int, default=1024)
     p_tr.add_argument("--importance-fraction", type=float, default=0.5)
-    p_tr.add_argument("--lr", type=float, default=5e-5)
-    p_tr.add_argument("--decoder-lr", type=float, default=8e-6)
+    p_tr.add_argument(
+        "--lr",
+        type=float,
+        default=None,
+        help="Bridge/main LR (default: 5e-5, or inherited from --resume-trunk)",
+    )
+    p_tr.add_argument(
+        "--decoder-lr",
+        type=float,
+        default=None,
+        help="Decoder LR in joint scope (default: 8e-6, or inherited from --resume-trunk)",
+    )
     p_tr.add_argument("--ema-decay", type=float, default=0.995)
     p_tr.add_argument("--focus-batch", nargs="+", default=None, help="Batch tag(s) to oversample during Stable phase (default: auto-detect unseen)")
     p_tr.add_argument("--new-weight", type=float, default=3.0, help="Sampling multiplier for focus batches during Stable phase")

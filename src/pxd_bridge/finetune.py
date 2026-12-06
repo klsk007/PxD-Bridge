@@ -290,6 +290,7 @@ class _CachedSample:
         z, pos, edge, vec = build_graph_inputs(atoms, torch.device("cpu"))
 
         self.atoms = atoms
+        self.cache_key = _geometry_cache_key(atoms)
         self.unique_elements = tuple(sorted(set(int(v) for v in atoms.numbers.tolist())))
         self.shape = np.asarray(shape, dtype=int)
         self.vol = vol
@@ -555,19 +556,6 @@ def finetune(config: FinetuneConfig):
         )
         for s in train_specs
     ]
-    replay_samples = [
-        _CachedSample(
-            s,
-            encoder,
-            rng,
-            config.importance_fraction,
-            holdout_frac,
-            config.val_probes,
-            feature_cache_dir=fcache,
-            all_depths=all_depths,
-        )
-        for s in replay_specs
-    ]
     val_samples = (
         train_samples
         if voxel_holdout
@@ -585,11 +573,40 @@ def finetune(config: FinetuneConfig):
             for s in val_specs
         ]
     )
+    seen_replay_keys = {s.cache_key for s in train_samples} | {
+        s.cache_key for s in val_samples
+    }
+    replay_samples: list[_CachedSample] = []
+    skipped_replay = 0
+    for s in replay_specs:
+        cand_key = _geometry_cache_key(prepare_atoms(read_chgcar(s.chgcar)[0]))
+        if cand_key in seen_replay_keys:
+            skipped_replay += 1
+            continue
+        seen_replay_keys.add(cand_key)
+        replay_samples.append(
+            _CachedSample(
+                s,
+                encoder,
+                rng,
+                config.importance_fraction,
+                0.0,
+                config.val_probes,
+                feature_cache_dir=fcache,
+                all_depths=all_depths,
+            )
+        )
+    if skipped_replay:
+        print(
+            f"[pxd-finetune] deduplicated {skipped_replay} replay structure(s) "
+            f"overlapping with primary train/val or duplicate replay geometries",
+            flush=True,
+        )
     cache_hits, cache_misses = encoder.cache_hits, encoder.cache_misses
     encoder.close()
     print(
         f"[pxd-finetune] cached EqV3 features for "
-        f"{len(train_specs) + len(replay_specs) + len(val_specs)} structure(s) "
+        f"{len(train_samples) + len(replay_samples) + (0 if voxel_holdout else len(val_samples))} structure(s) "
         f"in {time.time() - t_cache:.1f}s (disk hits={cache_hits}, computed={cache_misses})",
         flush=True,
     )

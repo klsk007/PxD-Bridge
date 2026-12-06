@@ -1,4 +1,4 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.2
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.3
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
 [![Release](https://img.shields.io/badge/release-v2.3.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)
@@ -225,9 +225,9 @@ python analysis/depth_attnres/plot_depth_attnres.py
 | EdenGNN-Uni VASP pseudo-density teacher | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
 
 <details>
-<summary><b>Release history (v2.0.0 – v2.3.2)</b> (click to expand)</summary>
+<summary><b>Release history (v2.0.0 – v2.3.3)</b> (click to expand)</summary>
 
-- **v2.3.1 – v2.3.2**: Added `pxd-continual` (Beta) `mmap` Sample Bank + WSD + adaptive EMA continual universal pretraining engine; added 7-block `AttnResBridge` support, `--feature-cache-dir`, and `--replay-manifest` to `pxd-finetune`; hardened `split="val"` isolation, resumed-trunk LR overrides, and 3-component VASP scale-vector parsing.
+- **v2.3.1 – v2.3.3**: Added `pxd-continual` (Beta) `mmap` Sample Bank + WSD + adaptive EMA continual universal pretraining engine; added 7-block `AttnResBridge` support, `--feature-cache-dir`, and geometry-deduplicated `--replay-manifest` / `--replay-data-dir` to `pxd-finetune`; hardened persistent `split="val"` holdout isolation, optional resumed-trunk LR inheritance/overrides, and 3-component + inline-comment VASP `CHGCAR` parsing.
 - **v2.3.0**: Added 7-block $O(3)$-equivariant `AttnResBridge` attribution probe (`pxd_bridge.attnres`), 100-pair downstream VASP `ICHARG=11` band / `ICHARG=1` SCF benchmarks (`benchmarks/band_scf_100/`), and Extended Data Fig. 1 scripts (`analysis/depth_attnres/`).
 - **v2.2.0**: Native pure-Python VASP5 `CHGCAR(.gz)` export, optional PAW `augmentation occupancies` (`--aug-ckpt`), `--normalize-nelect`, and `pxd-npz2chgcar`.
 - **v2.1.0 – v2.1.1**: Added `pxd-finetune` (stratified uniform + variance-reduced Horvitz–Thompson voxel sampling, neutrality regularization, L2-SP anchoring), built-in reciprocal-space `POTCAR` SAD (`pxd_bridge.sad`), and the universal `PxD-Bridge-Uni` (`DFT-1616`) checkpoint.
