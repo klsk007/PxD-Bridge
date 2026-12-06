@@ -1,23 +1,26 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.2.0
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.0
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
-[![Release](https://img.shields.io/badge/release-v2.2.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0)
+[![Release](https://img.shields.io/badge/release-v2.3.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Universal potentials can donate representations for electron-density response.**  
-> **Paper**: [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300) ([arXiv:2611.41300](https://arxiv.org/abs/2611.41300) · [PDF](https://arxiv.org/pdf/2611.41300))
+> **Universal interatomic potentials already encode transferable representations of electron density and its response to perturbation.**  
+> **Paper**: [*Universal Interatomic Potentials Already Know Electron Density*](https://arxiv.org/abs/2611.41300) ([arXiv:2611.41300](https://arxiv.org/abs/2611.41300) · [PDF](https://arxiv.org/pdf/2611.41300))
 
 <p align="center">
   <img src="assets/fig1_architecture.png" alt="PxD-Bridge architecture: frozen EqV3 OMat-G blocks 2, 4, and Norm (7) extracting dual-parity representations X+ and X- through the Dual-parity Bridge into EdenGNN-Uni Conv. 3" width="56%" />
 </p>
 
-PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It connects frozen representations from a universal interatomic potential trained on energies and forces (EqV3 OMat-G) to a universal electron-density decoder (EdenGNN-Uni), using only teacher density targets on 50,000 bulk crystals and no new DFT density labels.
+PxD-Bridge predicts the valence pseudo-density of periodic, nonmagnetic materials. It grafts frozen representations from a universal interatomic potential trained on over 100 million energies and forces (EqV3 OMat-G) onto a universal electron-density decoder (EdenGNN-Uni) through a dual-parity $O(3)$-equivariant interface.
 
-Version **2.2.0** adds native pure-Python **VASP `CHGCAR` / `CHGCAR.gz` export** (zero `f2py` or `pymatgen` required), optional **PAW `augmentation occupancies` prediction** (`--aug-ckpt` for full VASP `ICHARG=1`/`11` restart compatibility), optional exact electron-count renormalization (`--normalize-nelect`), and a standalone `pxd-npz2chgcar` converter, building on the **2.1.1** unbiased fine-tuning optimizer (`pxd-finetune`) and **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
+Version **2.3.0** adds the **full-depth (7-block) $O(3)$-equivariant Attention-Residual attribution probe** (`pxd_bridge.attnres`, `Encoder.extract_all_depths`, `Predictor.probe_attention`, and auto-detected `pxd-predict --weights` support) together with the complete **100-pair downstream VASP non-SCF band-structure (`ICHARG=11`) and SCF restart (`ICHARG=1`) benchmarks** (`benchmarks/band_scf_100/`) and **Extended Data Fig. 1** reproduction scripts (`analysis/depth_attnres/`), building on **2.2.0** pure-Python VASP `CHGCAR(.gz)` + PAW augmentation export, **2.1.1** unbiased Horvitz–Thompson fine-tuning (`pxd-finetune`), and the **2.0.0** dual-parity $O(3)$-equivariant bridge (`DualParityBridge`).
 
-This software accompanies [*Knowledge Transfer from a Universal Interatomic Potential to a Universal Electron Density Model*](https://arxiv.org/abs/2611.41300). The [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0) includes the installable Python wheel (`pxd-predict`, `pxd-finetune`, `pxd-npz2chgcar`), the bundled teacher-only `v2.0.0` weights, and the optional real-DFT fine-tuned checkpoint (**`DFT-1616`**, trained across all 87/87 elements and matching the official 2D/1D/vacuum dimensionality proportions). Supply the original EqV3 OMat-G encoder checkpoint separately.
+This software accompanies [*Universal Interatomic Potentials Already Know Electron Density*](https://arxiv.org/abs/2611.41300). The [v2.3.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0) includes the installable Python wheel (`pxd-predict`, `pxd-finetune`, `pxd-npz2chgcar`), the bundled zero-DFT distilled **`PxD-Distill (zero-DFT)`** weights (`v2.0.0`), the universal real-DFT fine-tuned **`PxD-Bridge-Uni`** checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`, trained across all 87/87 elements and matching official 2D/1D/vacuum dimensionality proportions in 2.83 h on a single NVIDIA L40 GPU), and the three 7-block `AttnRes` attribution probe checkpoints. Supply the original EqV3 OMat-G encoder checkpoint separately.
 
-## What's new in v2.2.0 & v2.1.x
+## What's new in v2.3.0, v2.2.0 & v2.1.x
+
+- **Full-depth $O(3)$-equivariant Attention-Residual probe (`pxd_bridge.attnres`)**: Replaces the fixed 3-layer B7-anchored readout with a 7-block multi-head depth-attention readout (`AttnResBridge` / `EquivariantAttnResReadout`) across all seven EqV3 OMat-G blocks (`B1..B7`) and nine active parity–degree irreps (`0e..4o`), preserving exact $O(3)$ equivariance and zero-norm stability at high-symmetry Wyckoff sites. Supported natively in `Predictor(..., weights=...)`, `Predictor.probe_attention(atoms)`, and `pxd-predict --weights`.
+- **100-pair downstream VASP non-SCF band-structure & SCF benchmarks (`benchmarks/band_scf_100/`)**: Complete zero-exclusion evaluations across 100 unperturbed and 100 matched perturbed bulk crystals (57 strain + 43 rattle, 68 elements) plus out-of-distribution $n=17$ MoS₂ 1D bands. `PxD-Bridge-Uni` cuts perturbed non-SCF band MAE by **26.0%** (`68.9` vs. `93.1 meV`, `-35.9%` on rattled crystals), paired band-gap-shift $|\Delta E_g|$ MAE by **33.2%** (`70.6` vs. `105.7 meV`, $R=0.955$), and MoS₂ nanotube aligned 1D band MAE threefold (`6.0` vs. `18.0 meV`).
 
 - **Native VASP `CHGCAR` / `CHGCAR.gz` export (`pxd_bridge.sad.write_chgcar`, `pxd-predict`, `pxd-npz2chgcar`)**: `pxd-predict` now writes VASP5 `CHGCAR` or `CHGCAR.gz` directly (auto-detected from the output filename or via `--format chgcar` / `--chgcar-out`) using pure-Python Fortran column-major formatting (`(density * V).flatten(order='F')`, no `f2py` needed), ready for VASP `ICHARG=1`, VESTA, VASPKIT, pymatgen, ASE, Bader, and Poisson solvers.
 - **Optional PAW `augmentation occupancies` for VASP `ICHARG=11` (`--aug-ckpt`)**: Supplying the upstream `EdenGNN-Uni_vasp_aug.ckpt` alongside `--potcar` parses the exact PAW projector basis directly from `POTCAR` and appends predicted onsite PAW `augmentation occupancies` to the exported `CHGCAR(.gz)`.
@@ -178,9 +181,9 @@ pxd-finetune \
   - **1-shot `--scope bridge`** (`mp-1228633` unperturbed `ref` → unseen rattled `pert`, ~30 s on 1 L40): full-grid $E_\rho$ dropped from **3.4774%** to **1.8263%** (`-1.6511 pp`, `-47.5%` relative; improved over `v2.1.0`'s `1.8844%`).
   - **6-structure `--scope joint`** (6 high-error `ref` crystals → 6 unseen perturbed `pert` crystals via `--manifest`, auto `grad_accum=6`, 1 L40): mean $E_\rho$ dropped monotonically from **3.3715%** to **1.5284%** (`-1.8431 pp`, `-54.7%` relative; improved over `v2.1.0`'s `1.5886%`), with unseen-element (`W`) embeddings preserved bitwise identically.
 
-## Optional real-DFT fine-tuned checkpoint (`DFT-1616`)
+## Universal real-DFT checkpoint (`PxD-Bridge-Uni` / `dft1616`)
 
-Alongside the bundled **teacher-only** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 MP structures with zero DFT density labels), the [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0) provides the optional **`DFT-1616`** real-DFT fine-tuned checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`), fine-tuned from `v2.0.0` with EqV3 OMat-G frozen (`--scope joint`, `v2.1.1` unbiased optimizer: `grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs).
+Alongside the bundled **`PxD-Distill (zero-DFT)`** checkpoint (trained solely on EdenGNN-Uni targets over 50,000 MP structures with zero DFT density labels in 1.80 h on one NVIDIA L40 GPU), the [v2.3.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0) provides the universal real-DFT fine-tuned **`PxD-Bridge-Uni`** checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`), fine-tuned from `PxD-Distill` with EqV3 OMat-G frozen (`--scope joint`, `v2.1.1` unbiased optimizer: `grad_accum=8`, stratified uniform + clipped Horvitz–Thompson importance sampling, control-variate neutrality penalty `0.1`, `weight_decay=0.0`, decoupled L2-SP `1e-2`, 16 epochs, 2.83 h end-to-end on one NVIDIA L40 GPU).
 
 The 1,616 real nonmagnetic PAW-PBE VASP `CHGCAR` grids (**1,544** non-W base + **40** W bulk + **32** low-dimensional / vacuum structures: 15 $\ge 10\text{ Å}$ vacuum 2D sheets, 7 layered 2D crystals, and 10 1D chains including 3 vacuum chains) cover **all 87 / 87** EdenGNN training elements (46 W structures total) while matching the 2D/1D/vacuum dimensionality proportions of the official 50,000-structure EdenGNN training set, and are strictly disjoint by MP ID and geometry from all blind test sets.
 
@@ -204,7 +207,7 @@ The 1,616 real nonmagnetic PAW-PBE VASP `CHGCAR` grids (**1,544** non-W base + *
 
 Full per-structure, per-pair, and per-element archives are in [`benchmarks/dft1616/`](benchmarks/dft1616) ([bulk1000_scores.csv](benchmarks/dft1616/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1616/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1616/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1616/periodic578_by_element.csv), [tubes.json](benchmarks/dft1616/tubes.json), [summary.json](benchmarks/dft1616/summary.json)).
 
-To run inference with `DFT-1616` after downloading `pxd-bridge-eqv3-edengnn-dft1616.pt` from the [v2.2.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.2.0):
+To run inference with `PxD-Bridge-Uni` after downloading `pxd-bridge-eqv3-edengnn-dft1616.pt` from the [v2.3.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0):
 
 ```bash
 pxd-predict POSCAR CHGCAR \
@@ -213,12 +216,61 @@ pxd-predict POSCAR CHGCAR \
   --potcar POTCAR --grid 48 48 48
 ```
 
+### Downstream VASP non-SCF band-structure & SCF restart benchmarks (`benchmarks/band_scf_100/`)
+
+Across 100 held-out unperturbed and 100 matched perturbed crystals (57 lattice strain + 43 atomic rattle, 68 elements; archived in [`benchmarks/band_scf_100/`](benchmarks/band_scf_100)) plus the out-of-distribution $n=17$ MoS₂ nanotube:
+
+| Benchmark | Metric | EdenGNN-Uni | `PxD-Distill (zero-DFT)` | **`PxD-Bridge-Uni`** | `PxD-Bridge-Uni` vs. Eden |
+|---|---|---:|---:|---:|---:|
+| Unperturbed ($n=100$) | Non-SCF band MAE (meV) | 75.2 | 81.1 | **60.8** | `-19.1%` (`62 / 100` wins) |
+| | SCF steps (+PAW aug; DFT: 16.49) | 13.83 | 13.80 | **13.69** | `-17.0%` (`90 / 100` faster) |
+| Perturbed ($n=100$) | Non-SCF band MAE (meV) | 93.1 | 92.2 | **68.9** | `-26.0%` (`68 / 100` wins) |
+| — Atomic rattle ($n=43$) | Non-SCF band MAE (meV) | 109.4 | 102.9 | **70.1** | `-35.9%` (`31 / 43` wins) |
+| — Nonmetal band gap ($n=44$) | Gap MAE (meV) | 169.5 | 149.0 | **123.5** | `-27.1%` (`32 / 44` wins) |
+| Paired gap shift ($n=43$) | $\|\Delta E_g\|$ MAE (meV) / Pearson $R$ | 105.7 / 0.892 | 78.5 / 0.942 | **70.6 / 0.955** | `-33.2%` (`30 / 43` wins) |
+| MoS₂ nanotube ($n=17$, OOD) | Shift-aligned 1D band MAE (meV) | 18.0 | 15.6 | **6.0** | **3× lower** (`-66.7%`) |
+
+## Mechanistic depth-attention attribution probe (`pxd_bridge.attnres`)
+
+To inspect which internal EqV3 OMat-G blocks (`B1..B7`) and $O(3)$ irreps (`0e..4o`) supply electronic information—and to reproduce **Extended Data Fig. 1**—use the built-in `pxd_bridge.attnres` extension module and [`analysis/depth_attnres/`](analysis/depth_attnres):
+
+```python
+from ase.io import read
+from pxd_bridge.density import Predictor
+
+# Load any 7-block AttnRes probe checkpoint from the v2.3.0 release
+pred = Predictor(
+    eqv3_checkpoint="omat24_gradient.pt",
+    weights="pxd-bridge-attnres-dft1616-scratch.pt",
+    device="cuda",
+)
+atoms = read("examples/Si.vasp")
+
+# 1. Extract (9, 7) irrep x block depth-attention matrix and per-atom weights
+probe = pred.probe_attention(atoms)
+print(probe["irrep_labels"])       # ('0e', '1o', '2e', '3o', '4e', '1e', '2o', '3e', '4o')
+print(probe["matrix"].round(3))    # shape (9, 7) over B1..B7
+
+# 2. Predict deformation density directly (auto-switches to 7-depth extraction)
+deform_rho = pred.predict(atoms, shape=(24, 24, 24))
+```
+
+Run the standalone $O(3)$ equivariance, parity-inversion, and high-symmetry Wyckoff gradient test or regenerate Extended Data Fig. 1:
+
+```bash
+python -m pxd_bridge.attnres
+python analysis/depth_attnres/plot_depth_attnres.py
+```
+
 ## Checkpoint identity and credit
 
 | Artifact | SHA-256 |
 |---|---|
-| Included v2.0.0 teacher-only dual-parity bridge and decoder | `10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45` |
-| Optional DFT-1616 fine-tuned bridge and decoder (`pxd-bridge-eqv3-edengnn-dft1616.pt`, recommended) | `9ca1b78fcc28ed005771e2a715d79635a62d596ccc630d4b17b21bff812ae5d2` |
+| Included `PxD-Distill (zero-DFT)` dual-parity bridge and decoder (`v2.0.0`) | `10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45` |
+| Universal `PxD-Bridge-Uni` checkpoint (`pxd-bridge-eqv3-edengnn-dft1616.pt`, recommended) | `9ca1b78fcc28ed005771e2a715d79635a62d596ccc630d4b17b21bff812ae5d2` |
+| 7-block `AttnRes` probe — zero-DFT teacher distillation (`pxd-bridge-attnres-zero-dft.pt`) | `c7e885c27d11a99d21e33f3d1718011bfb09f182f0ee79cea4167dd03f08d373` |
+| 7-block `AttnRes` probe — teacher → 1,616 DFT (`pxd-bridge-attnres-teacher-to-dft1616.pt`) | `9ea873d8808f4b772f8c88afff4120c7184e62f682a18e14ba77addfcf4bb8cd` |
+| 7-block `AttnRes` probe — 1,616 DFT scratch (`pxd-bridge-attnres-dft1616-scratch.pt`) | `181afd757a97e9899c35515a305380f39eaa6c60a9c2ec180403aad77ab5ad19` |
 | Frozen EqV3 OMat-G encoder | `1c4b9139c1a14094ed724c3addd584ce07afaf0032e1ec77490d2c60ed8b8a2b` |
 | EdenGNN-Uni VASP pseudo-density teacher used in training | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
 

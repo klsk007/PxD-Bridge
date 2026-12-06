@@ -11,6 +11,7 @@ from torch import nn
 from torch_geometric.data import Data
 from vesin import NeighborList
 
+from .attnres import AttnResBridge, summarize_depth_attention
 from .bridge import DualParityBridge
 from .encoder import Encoder, MODEL_SHA256, verify_weights
 
@@ -139,7 +140,7 @@ def build_graph_inputs(atoms, device):
 
 
 def load_bridge_decoder(weights=None, device="cpu"):
-    """Load DualParityBridge and DensityDecoder from bundled v2.0.0 or a custom checkpoint."""
+    """Load DualParityBridge (or AttnResBridge) and DensityDecoder from bundled or custom weights."""
     device = torch.device(device)
     if weights is None:
         verify_weights(WEIGHTS, MODEL_SHA256)
@@ -151,9 +152,20 @@ def load_bridge_decoder(weights=None, device="cpu"):
         if key not in state:
             raise ValueError(f"Checkpoint {ckpt_path} is missing required key '{key}'")
     cfg = state["config"]
-    bridge = DualParityBridge(
-        width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
-    )
+    if cfg.get("arch") == "AttnResXBridge":
+        bridge = AttnResBridge(
+            width=cfg["width"],
+            use_odd=cfg.get("use_odd", True),
+            cutoff=4.0,
+            num_layers=cfg.get("num_layers", 7),
+            key_dim=cfg.get("key_dim", 64),
+            num_heads=cfg.get("num_heads", 4),
+            adapter_rank=cfg.get("adapter_rank", 8),
+        )
+    else:
+        bridge = DualParityBridge(
+            width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
+        )
     decoder = DensityDecoder()
     bridge.load_state_dict(state["bridge"], strict=True)
     decoder.load_state_dict(state["student"], strict=True)
@@ -171,6 +183,22 @@ class Predictor:
         )
         self.bridge.eval().requires_grad_(False)
         self.decoder.eval().requires_grad_(False)
+        self.is_attnres = isinstance(self.bridge, AttnResBridge)
+
+    @torch.no_grad()
+    def probe_attention(self, atoms):
+        """Return per-atom and summarized (9, 7) depth-attention weights for an AttnRes checkpoint."""
+        if not self.is_attnres:
+            raise ValueError("probe_attention requires an AttnResBridge checkpoint")
+        atoms = prepare_atoms(atoms)
+        x_even, x_odd = self.encoder.extract_all_depths(atoms)
+        z, _, edge, vec = build_graph_inputs(atoms, self.device)
+        _, attn = self.bridge(x_even, x_odd, z, edge, vec, return_attn=True)
+        out = summarize_depth_attention(attn)
+        out["alpha_nat"] = attn["alpha_nat"].cpu().numpy()
+        if attn.get("alpha_odd") is not None:
+            out["alpha_odd"] = attn["alpha_odd"].cpu().numpy()
+        return out
 
     @torch.no_grad()
     def predict(self, atoms, shape, chunk_size=2048):
@@ -185,9 +213,13 @@ class Predictor:
                 "Supply three positive integer grid dimensions and a positive chunk size"
             )
         atoms = prepare_atoms(atoms)
-        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self.encoder(atoms)
         z, pos, edge, vec = build_graph_inputs(atoms, self.device)
-        hidden = self.bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+        if self.is_attnres:
+            x_even, x_odd = self.encoder.extract_all_depths(atoms)
+            hidden = self.bridge(x_even, x_odd, z, edge, vec)
+        else:
+            (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self.encoder(atoms)
+            hidden = self.bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
         coeff = self.decoder.coefficients(hidden, z, pos, edge, vec)
         species = self.decoder.probe.z_net(
             nn.functional.one_hot(z, num_classes=100).float()

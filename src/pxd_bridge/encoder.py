@@ -95,3 +95,62 @@ class Encoder:
         ):
             raise ValueError("EqV3 returned an invalid layer representation")
         return even, odd
+
+    @torch.no_grad()
+    def extract_all_depths(self, atoms):
+        """Extract all 7 dual-parity EqV3 OMat-G depths (blocks 1..6 + final norm 7).
+
+        Returns
+        -------
+        x_even : torch.Tensor, shape (N_atoms, 7, 128, 25)
+        x_odd  : torch.Tensor, shape (N_atoms, 7, 128, 24)
+        """
+        positions = atoms.positions[:, [1, 2, 0]]
+        cell = atoms.cell.array[:, [1, 2, 0]]
+        states = {}
+
+        def capture(depth):
+            def hook(module, inputs, output):
+                states[depth] = output.detach().transpose(1, 2).contiguous()
+
+            return hook
+
+        layers = [(i + 1, self.model.blocks[i]) for i in range(6)] + [
+            (7, self.model.norm)
+        ]
+        handles = [
+            module.register_forward_hook(capture(depth)) for depth, module in layers
+        ]
+        try:
+            outputs = []
+            for sign in (1, -1):
+                geometry = Atoms(
+                    numbers=atoms.numbers,
+                    positions=sign * positions,
+                    cell=cell,
+                    pbc=True,
+                )
+                batch = self.collate(
+                    [self.calc.a2g.convert(geometry)], otf_graph=True
+                ).to(self.device)
+                states.clear()
+                self.model(batch)
+                outputs.append(
+                    torch.stack([states[depth] for depth, _ in layers], dim=1)
+                )
+        finally:
+            for handle in handles:
+                handle.remove()
+
+        parity = np.repeat([(-1) ** ell for ell in range(5)], [1, 3, 5, 7, 9])
+        parity = torch.as_tensor(parity, dtype=torch.float32, device=self.device)
+        x_even = (outputs[0] + outputs[1] * parity) * 0.5
+        x_odd = ((outputs[0] - outputs[1] * parity) * 0.5)[..., 1:]
+        if (
+            x_even.shape != (len(atoms), 7, 128, 25)
+            or not torch.isfinite(x_even).all()
+            or x_odd.shape != (len(atoms), 7, 128, 24)
+            or not torch.isfinite(x_odd).all()
+        ):
+            raise ValueError("EqV3 returned an invalid 7-depth representation")
+        return x_even, x_odd

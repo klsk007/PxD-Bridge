@@ -1,0 +1,42 @@
+{
+  "description": "Blind zero-calibration benchmark summary for the three strictly training-set-only 7-layer O(3)-equivariant AttnRes attribution probes (Extended Data Fig. 1).",
+  "models": {
+    "pxd_bridge_attnres_zero_dft": {
+      "artifact": "pxd-bridge-attnres-zero-dft.pt",
+      "sha256": "c7e885c27d11a99d21e33f3d1718011bfb09f182f0ee79cea4167dd03f08d373",
+      "training": "Zero-DFT distillation on 50,000 EdenGNN-Uni bulk crystals (4+6 epochs, seed 922806)",
+      "teacher_val_rmse_pct": 5.6266,
+      "bulk965_Erho_pct": 1.2458,
+      "strain100_E0_pct": 1.0717,
+      "strain100_Eu_pct": 1.2919,
+      "strain100_Edelta_Ne_pct": 0.6439,
+      "nanotubes4_Erho_pct": 0.9995
+    },
+    "pxd_bridge_attnres_dft1616_scratch": {
+      "artifact": "pxd-bridge-attnres-dft1616-scratch.pt",
+      "sha256": "181afd757a97e9899c35515a305380f39eaa6c60a9c2ec180403aad77ab5ad19",
+      "training": "Direct real-DFT training on 1,616 VASP densities from uniform 1/7 initialization (no teacher)",
+      "bulk965_Erho_pct": 1.2044,
+      "strain100_E0_pct": 1.0512,
+      "strain100_Eu_pct": 1.2431,
+      "strain100_Edelta_Ne_pct": 0.6037,
+      "periodic578_E0_pct": 0.6239,
+      "periodic578_Eu_pct": 0.6913,
+      "periodic578_Edelta_Ne_pct": 0.3297,
+      "nanotubes4_Erho_pct": 0.9910
+    },
+    "pxd_bridge_attnres_teacher_to_dft1616": {
+      "artifact": "pxd-bridge-attnres-teacher-to-dft1616.pt",
+      "sha256": "9ea873d8808f4b772f8c88afff4120c7184e62f682a18e14ba77addfcf4bb8cd",
+      "training": "16-epoch joint real-DFT fine-tuning on 1,616 VASP densities initialized from zero-DFT AttnRes",
+      "bulk965_Erho_pct": 1.1365,
+      "strain100_E0_pct": 0.8904,
+      "strain100_Eu_pct": 1.0679,
+      "strain100_Edelta_Ne_pct": 0.5377,
+      "periodic578_E0_pct": 0.5539,
+      "periodic578_Eu_pct": 0.6234,
+      "periodic578_Edelta_Ne_pct": 0.3144,
+      "nanotubes4_Erho_pct": 0.9654
+    }
+  }
+}
