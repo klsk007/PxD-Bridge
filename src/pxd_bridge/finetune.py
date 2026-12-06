@@ -11,7 +11,7 @@ import hashlib
 import json
 import math
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +118,39 @@ def _select_stratified_replay(
     return out
 
 
+def _disambiguate_specs(specs: list[SampleSpec]) -> list[SampleSpec]:
+    """Ensure every SampleSpec in `specs` has a unique `.name` so per-sample dicts never collide."""
+    from collections import Counter
+
+    counts = Counter(s.name for s in specs)
+    if all(v <= 1 for v in counts.values()):
+        return list(specs)
+
+    step1: list[SampleSpec] = []
+    for s in specs:
+        if counts[s.name] > 1:
+            gp = s.chgcar.parent.parent.name
+            cand = f"{gp}/{s.name}" if gp else s.name
+            step1.append(replace(s, name=cand))
+        else:
+            step1.append(s)
+
+    counts2 = Counter(s.name for s in step1)
+    if all(v <= 1 for v in counts2.values()):
+        return step1
+
+    seen: dict[str, int] = {}
+    out: list[SampleSpec] = []
+    for s in step1:
+        if counts2[s.name] > 1:
+            idx = seen.get(s.name, 0) + 1
+            seen[s.name] = idx
+            out.append(replace(s, name=f"{s.name}#{idx}"))
+        else:
+            out.append(s)
+    return out
+
+
 class _LazyEncoder:
     """Defers loading frozen EqV3 OMat-G onto GPU until the first feature-cache miss."""
 
@@ -128,29 +161,60 @@ class _LazyEncoder:
         self.cache_hits = 0
         self.cache_misses = 0
 
-    def encode(self, atoms, cache_dir: Path | None = None):
+    def encode(self, atoms, cache_dir: Path | None = None, all_depths: bool = False):
         cache_path = None
         if cache_dir is not None:
             cache_dir = Path(cache_dir)
             cache_dir.mkdir(parents=True, exist_ok=True)
-            cache_path = cache_dir / f"{_geometry_cache_key(atoms)}.pt"
+            suffix = "_7d.pt" if all_depths else ".pt"
+            cache_path = cache_dir / f"{_geometry_cache_key(atoms)}{suffix}"
             if cache_path.is_file():
                 saved = torch.load(cache_path, map_location="cpu", weights_only=True)
-                if saved.get("eqv3") == OMAT_SHA256 and saved["x7"].shape[0] == len(atoms):
-                    self.cache_hits += 1
-                    return (
-                        (saved["x2"], saved["x4"], saved["x7"]),
-                        (
-                            saved["x2_odd"].float(),
-                            saved["x4_odd"].float(),
-                            saved["x7_odd"].float(),
-                        ),
-                    )
+                if all_depths:
+                    if (
+                        saved.get("eqv3") == OMAT_SHA256
+                        and "x_even" in saved
+                        and saved["x_even"].shape[0] == len(atoms)
+                    ):
+                        self.cache_hits += 1
+                        return saved["x_even"].float(), saved["x_odd"].float()
+                else:
+                    if (
+                        saved.get("eqv3") == OMAT_SHA256
+                        and "x7" in saved
+                        and saved["x7"].shape[0] == len(atoms)
+                    ):
+                        self.cache_hits += 1
+                        return (
+                            (saved["x2"], saved["x4"], saved["x7"]),
+                            (
+                                saved["x2_odd"].float(),
+                                saved["x4_odd"].float(),
+                                saved["x7_odd"].float(),
+                            ),
+                        )
 
         if self._enc is None:
             self._enc = Encoder(self.eqv3_path, self.device)
-        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self._enc(atoms)
         self.cache_misses += 1
+        if all_depths:
+            x_even, x_odd = self._enc.extract_all_depths(atoms)
+            even_cpu = x_even.detach().cpu()
+            odd_cpu = x_odd.detach().cpu()
+            if cache_path is not None:
+                tmp = cache_path.with_suffix(".pt.tmp")
+                torch.save(
+                    dict(
+                        eqv3=OMAT_SHA256,
+                        x_even=even_cpu,
+                        x_odd=odd_cpu.half(),
+                    ),
+                    tmp,
+                )
+                tmp.replace(cache_path)
+            return even_cpu, odd_cpu
+
+        (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = self._enc(atoms)
         even_cpu = (x2.detach().cpu(), x4.detach().cpu(), x7.detach().cpu())
         odd_cpu = (x2_odd.detach().cpu(), x4_odd.detach().cpu(), x7_odd.detach().cpu())
         if cache_path is not None:
@@ -188,6 +252,7 @@ class _CachedSample:
         holdout_voxels_frac: float,
         val_probes: int,
         feature_cache_dir: Path | None = None,
+        all_depths: bool = False,
     ):
         self.name = spec.name
         atoms_raw, total_rho = read_chgcar(spec.chgcar)
@@ -213,10 +278,15 @@ class _CachedSample:
         if not np.isfinite(delta).all():
             raise ValueError(f"Nonfinite deformation density in {spec.name}")
 
+        self.all_depths = bool(all_depths)
         if isinstance(encoder, _LazyEncoder):
-            (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder.encode(atoms, feature_cache_dir)
+            feats_even, feats_odd = encoder.encode(
+                atoms, feature_cache_dir, all_depths=self.all_depths
+            )
+        elif self.all_depths:
+            feats_even, feats_odd = encoder.extract_all_depths(atoms)
         else:
-            (x2, x4, x7), (x2_odd, x4_odd, x7_odd) = encoder(atoms)
+            feats_even, feats_odd = encoder(atoms)
         z, pos, edge, vec = build_graph_inputs(atoms, torch.device("cpu"))
 
         self.atoms = atoms
@@ -230,12 +300,18 @@ class _CachedSample:
         self.probes = ProbeGrid(atoms, shape)
 
         # Store frozen EqV3 features on CPU to keep GPU memory low for large datasets.
-        self.x2 = x2.detach().cpu()
-        self.x4 = x4.detach().cpu()
-        self.x7 = x7.detach().cpu()
-        self.x2_odd = x2_odd.detach().cpu()
-        self.x4_odd = x4_odd.detach().cpu()
-        self.x7_odd = x7_odd.detach().cpu()
+        if self.all_depths:
+            self.x_even = feats_even.detach().cpu()
+            self.x_odd = feats_odd.detach().cpu()
+        else:
+            x2, x4, x7 = feats_even
+            x2_odd, x4_odd, x7_odd = feats_odd
+            self.x2 = x2.detach().cpu()
+            self.x4 = x4.detach().cpu()
+            self.x7 = x7.detach().cpu()
+            self.x2_odd = x2_odd.detach().cpu()
+            self.x4_odd = x4_odd.detach().cpu()
+            self.x7_odd = x7_odd.detach().cpu()
         self.z = z
         self.pos = pos
         self.edge = edge
@@ -257,10 +333,10 @@ class _CachedSample:
         self.train_idx = train_idx
         self.val_idx = val_idx
 
-        # Importance distribution over train_idx for unbiased stratified sampling.
-        # Half (1 - alpha) of probes are drawn uniformly; half (alpha) are drawn from imp_probs
-        # with clipped Horvitz-Thompson inverse-propensity weights so the field loss remains an
-        # unbiased estimator of the full-grid integral (preserving 3-4 Å tails and vacuum).
+        # Importance distribution over train_idx for stratified uniform + importance sampling.
+        # Half (1 - alpha) of probes are drawn strictly uniformly; half (alpha) are drawn from
+        # imp_probs with variance-reduced clipped self-normalized inverse-propensity weights
+        # ([0.1, 5.0]), while validation (`_eval_uniform_val`) uses 100% uniform probes.
         abs_d = np.abs(self.delta_flat[train_idx]).astype(np.float64)
         eps = float(abs_d.mean()) * 0.05 + 1e-8
         imp = abs_d + eps
@@ -306,6 +382,15 @@ class _CachedSample:
         return pairs, target, n_unif, torch.from_numpy(imp_w.copy())
 
     def graph_on(self, device):
+        if self.all_depths:
+            return (
+                self.x_even.to(device),
+                self.x_odd.to(device),
+                self.z.to(device),
+                self.pos.to(device),
+                self.edge.to(device),
+                self.vec.to(device),
+            )
         return (
             self.x2.to(device),
             self.x4.to(device),
@@ -320,9 +405,19 @@ class _CachedSample:
         )
 
 
+def _forward_bridge_sample(sample: _CachedSample, bridge):
+    device = next(bridge.parameters()).device
+    if sample.all_depths:
+        x_even, x_odd, z, pos, edge, vec = sample.graph_on(device)
+        hidden = bridge(x_even, x_odd, z, edge, vec)
+    else:
+        x2, x4, x7, x2_odd, x4_odd, x7_odd, z, pos, edge, vec = sample.graph_on(device)
+        hidden = bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+    return hidden, z, pos, edge, vec
+
+
 def _forward_sample(sample: _CachedSample, bridge, decoder, pairs, device):
-    x2, x4, x7, x2_odd, x4_odd, x7_odd, z, pos, edge, vec = sample.graph_on(device)
-    hidden = bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+    hidden, z, pos, edge, vec = _forward_bridge_sample(sample, bridge)
     coeff = decoder.coefficients(hidden, z, pos, edge, vec)
     species = decoder.probe.z_net(nn.functional.one_hot(z, num_classes=100).float())
     points, sites, vectors = (torch.as_tensor(v, device=device) for v in pairs)
@@ -334,15 +429,18 @@ def _eval_uniform_val(samples, bridge, decoder, device):
     bridge.eval()
     decoder.eval()
     per_sample = {}
-    for s in samples:
+    errs = []
+    for idx, s in enumerate(samples, 1):
         coeff, species, pts, sites, vecs = _forward_sample(
             s, bridge, decoder, s.val_pairs, device
         )
         pred = decoder.field(coeff, species, pts, sites, vecs, len(s.val_idx))
         target = s.val_target.to(device)
         err_pct = float((pred - target).abs().mean().item() * s.pct_scale)
-        per_sample[s.name] = err_pct
-    mean_pct = float(np.mean(list(per_sample.values())))
+        errs.append(err_pct)
+        key = s.name if s.name not in per_sample else f"{s.name}#{idx}"
+        per_sample[key] = err_pct
+    mean_pct = float(np.mean(errs))
     return mean_pct, per_sample
 
 
@@ -351,9 +449,9 @@ def _eval_full_grid(samples, bridge, decoder, device, chunk_size=4096):
     bridge.eval()
     decoder.eval()
     per_sample = {}
-    for s in samples:
-        x2, x4, x7, x2_odd, x4_odd, x7_odd, z, pos, edge, vec = s.graph_on(device)
-        hidden = bridge(x2, x4, x7, x2_odd, x4_odd, x7_odd, z, edge, vec)
+    errs = []
+    for idx, s in enumerate(samples, 1):
+        hidden, z, pos, edge, vec = _forward_bridge_sample(s, bridge)
         coeff = decoder.coefficients(hidden, z, pos, edge, vec)
         species = decoder.probe.z_net(nn.functional.one_hot(z, num_classes=100).float())
         abs_sum = 0.0
@@ -365,8 +463,11 @@ def _eval_full_grid(samples, bridge, decoder, device, chunk_size=4096):
             )
             pred = decoder.field(coeff, species, pts, sites, vecs, stop - start).cpu().numpy()
             abs_sum += float(np.abs(pred - s.delta_flat[start:stop]).sum())
-        per_sample[s.name] = float((abs_sum / s.n_grid) * s.pct_scale)
-    mean_pct = float(np.mean(list(per_sample.values())))
+        err_pct = float((abs_sum / s.n_grid) * s.pct_scale)
+        errs.append(err_pct)
+        key = s.name if s.name not in per_sample else f"{s.name}#{idx}"
+        per_sample[key] = err_pct
+    mean_pct = float(np.mean(errs))
     return mean_pct, per_sample
 
 
@@ -413,10 +514,15 @@ def finetune(config: FinetuneConfig):
         torch.cuda.manual_seed_all(config.seed)
     rng = np.random.default_rng(config.seed)
 
+    disambig_samples = _disambiguate_specs(list(config.samples))
     train_specs, val_specs, voxel_holdout = _split_specs(
-        config.samples, config.val_mode, config.val_fraction, rng
+        disambig_samples, config.val_mode, config.val_fraction, rng
     )
-    replay_specs = list(config.replay_samples) if config.replay_samples else []
+    replay_specs = (
+        _disambiguate_specs([s for s in config.replay_samples if s.split != "val"])
+        if config.replay_samples
+        else []
+    )
     print(
         f"[pxd-finetune] scope={config.scope} train_structures={len(train_specs)} "
         f"replay_pool={len(replay_specs)} val_structures={len(val_specs)} "
@@ -424,7 +530,14 @@ def finetune(config: FinetuneConfig):
         flush=True,
     )
 
-    # 1. Cache frozen EqV3 features once per structure (reusing persistent disk cache if provided).
+    # 1. Load base v2.0.0 (or custom DualParity / 7-depth AttnRes) bridge + decoder upfront
+    #    so architecture is known before caching frozen EqV3 features.
+    bridge, decoder, base_cfg, base_state = load_bridge_decoder(
+        weights=config.weights, device=device
+    )
+    all_depths = base_cfg.get("arch") == "AttnResXBridge"
+
+    # 2. Cache frozen EqV3 features once per structure (reusing persistent disk cache if provided).
     t_cache = time.time()
     encoder = _LazyEncoder(config.eqv3, device)
     holdout_frac = config.val_fraction if voxel_holdout else 0.0
@@ -438,6 +551,7 @@ def finetune(config: FinetuneConfig):
             holdout_frac,
             config.val_probes,
             feature_cache_dir=fcache,
+            all_depths=all_depths,
         )
         for s in train_specs
     ]
@@ -450,6 +564,7 @@ def finetune(config: FinetuneConfig):
             holdout_frac,
             config.val_probes,
             feature_cache_dir=fcache,
+            all_depths=all_depths,
         )
         for s in replay_specs
     ]
@@ -465,6 +580,7 @@ def finetune(config: FinetuneConfig):
                 0.0,
                 config.val_probes,
                 feature_cache_dir=fcache,
+                all_depths=all_depths,
             )
             for s in val_specs
         ]
@@ -476,11 +592,6 @@ def finetune(config: FinetuneConfig):
         f"{len(train_specs) + len(replay_specs) + len(val_specs)} structure(s) "
         f"in {time.time() - t_cache:.1f}s (disk hits={cache_hits}, computed={cache_misses})",
         flush=True,
-    )
-
-    # 2. Load base v2.0.0 (or custom) bridge + decoder.
-    bridge, decoder, base_cfg, base_state = load_bridge_decoder(
-        weights=config.weights, device=device
     )
 
     # 3. Baseline evaluation before any gradient update.
@@ -813,18 +924,29 @@ def _load_manifest(manifest_path: Path) -> list[SampleSpec]:
         return pp if pp.is_absolute() else (base / pp)
 
     specs = []
+    generic_dirs = {"ref", "pert", "scf", "static", "relax", "inputs", "run"}
     for i, item in enumerate(raw):
         chg = res(item["chgcar"])
+        raw_name = item.get("name")
+        if raw_name:
+            name = str(raw_name)
+        else:
+            parent_name = chg.parent.name
+            gp_name = chg.parent.parent.name
+            if parent_name.lower() in generic_dirs and gp_name:
+                name = f"{gp_name}/{parent_name}"
+            else:
+                name = parent_name or f"sample_{i}"
         specs.append(
             SampleSpec(
-                name=str(item.get("name") or chg.parent.name or f"sample_{i}"),
+                name=name,
                 chgcar=chg,
                 sad_chgcar=res(item.get("sad_chgcar")),
                 potcar=res(item.get("potcar")),
                 split=str(item.get("split", "auto")),
             )
         )
-    return specs
+    return _disambiguate_specs(specs)
 
 
 def main():

@@ -119,14 +119,29 @@ def read_chgcar(path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="latin1") as f:
         _comment = next(f)
-        scale = float(next(f).split()[0])
+        scale_tokens = [float(x) for x in next(f).split()]
         lat = np.array([list(map(float, next(f).split()[:3])) for _ in range(3)], dtype=np.float64)
-        if scale < 0:
-            vol_raw = abs(float(np.linalg.det(lat)))
-            eff_scale = ((-scale) / vol_raw) ** (1.0 / 3.0)
+        if len(scale_tokens) == 1:
+            scale = scale_tokens[0]
+            if scale == 0.0:
+                raise ValueError(f"Zero lattice scale factor in {path}")
+            if scale < 0.0:
+                vol_raw = abs(float(np.linalg.det(lat)))
+                s_val = ((-scale) / vol_raw) ** (1.0 / 3.0)
+            else:
+                s_val = scale
+            scale_vec = np.array([s_val, s_val, s_val], dtype=np.float64)
+        elif len(scale_tokens) == 3:
+            scale_vec = np.asarray(scale_tokens, dtype=np.float64)
+            if (scale_vec <= 0.0).any():
+                raise ValueError(
+                    f"Three-component VASP scale factors must all be positive in {path}: {scale_tokens}"
+                )
         else:
-            eff_scale = scale
-        lat = lat * eff_scale
+            raise ValueError(
+                f"Expected 1 or 3 scale factors on line 2 of {path}, got {len(scale_tokens)}"
+            )
+        lat = lat * scale_vec[None, :]
         line5 = next(f).split()
         # VASP 5+ has element symbols on line 5, counts on line 6
         try:
@@ -156,7 +171,7 @@ def read_chgcar(path):
         if is_direct:
             atoms = Atoms(numbers=numbers, scaled_positions=coords, cell=lat, pbc=True)
         else:
-            coords = coords * eff_scale
+            coords = coords * scale_vec[None, :]
             atoms = Atoms(numbers=numbers, positions=coords, cell=lat, pbc=True)
 
         line = next(f)

@@ -13,8 +13,8 @@ structures) without full-dataset retraining, recency bias, or RAM bottlenecks:
        - Stable / Assimilate phase: oversamples newly ingested batch(es) alongside rare-element-
          stratified replay from the historical bank, then snapshots `trunk.pt` (preserving live
          weights, EMA, and AdamW moments at stable LR for future continual rounds).
-       - Cooldown / Release phase: forks in-memory from `trunk.pt`, switches to strictly unbiased
-         sampling across the entire universal bank, cosine-decays LR to near zero, and exports
+       - Cooldown / Release phase: forks in-memory from `trunk.pt`, switches to uniform full-bank
+         sampling across all training structures, cosine-decays LR to near zero, and exports
          EMA weights to a `pxd-predict`-compatible release checkpoint.
   3. `pxd-continual status`: Inspect bank size, batch breakdown, and periodic-table coverage.
 """
@@ -40,7 +40,14 @@ from .density import (
     prepare_atoms,
 )
 from .encoder import OMAT_SHA256, Encoder
-from .finetune import SampleSpec, _discover_data_dir, _geometry_cache_key, _load_manifest, _resolve_list
+from .finetune import (
+    SampleSpec,
+    _disambiguate_specs,
+    _discover_data_dir,
+    _geometry_cache_key,
+    _load_manifest,
+    _resolve_list,
+)
 from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
 
 IMP_POOL_SIZE = 65536
@@ -110,6 +117,9 @@ def ingest_to_bank(
         if kind == "spec":
             spec: SampleSpec = payload
             name = spec.name
+            split = str(spec.split)
+            if split not in ("train", "val", "auto"):
+                raise ValueError(f"Unsupported split {split!r} in {name}")
             atoms_raw, total_rho = read_chgcar(spec.chgcar)
             shape = total_rho.shape
             if spec.sad_chgcar is not None:
@@ -120,6 +130,7 @@ def ingest_to_bank(
                 raise ValueError(f"Sample {name} requires either sad_chgcar or potcar")
         else:
             name, d = payload
+            split = "train"
             with np.load(d / "geometry.npz", allow_pickle=False) as g:
                 atoms_raw = Atoms(numbers=g["numbers"], positions=g["positions"], cell=g["cell"], pbc=True)
             total_rho = np.load(d / "total.npy", mmap_mode="r", allow_pickle=False)
@@ -130,6 +141,8 @@ def ingest_to_bank(
         key = _geometry_cache_key(atoms)
         sdir = samples_root / key
         if key in known and (sdir / "features.pt").is_file() and (sdir / "delta.npy").is_file():
+            if known[key].get("split", "auto") != split:
+                known[key]["split"] = split
             skipped += 1
             continue
 
@@ -222,6 +235,7 @@ def ingest_to_bank(
             key=key,
             name=name,
             batch=batch_tag,
+            split=split,
             elements=sorted(set(int(v) for v in atoms.numbers.tolist())),
             natoms=int(len(atoms)),
             shape=shape_arr.tolist(),
@@ -248,11 +262,14 @@ def ingest_to_bank(
 
     final_index = list(known.values())
     _atomic_write_json(bank_dir / "index.json", final_index)
+    n_val_entries = sum(1 for e in final_index if e.get("split", "auto") == "val")
     summary = dict(
         bank_dir=str(bank_dir),
         added=added,
         skipped=skipped,
         total_in_bank=len(final_index),
+        train_in_bank=len(final_index) - n_val_entries,
+        val_in_bank=n_val_entries,
         distinct_elements=len({z for e in final_index for z in e["elements"]}),
         elapsed_seconds=round(time.time() - t0, 2),
     )
@@ -344,6 +361,13 @@ class SampleBank:
         self.entries = _load_bank_index(self.bank_dir)
         if not self.entries:
             raise ValueError(f"Sample bank {self.bank_dir} is empty; run `pxd-continual ingest` first")
+        self.train_entries = [e for e in self.entries if e.get("split", "auto") != "val"]
+        self.val_entries = [e for e in self.entries if e.get("split", "auto") == "val"]
+        if not self.train_entries:
+            raise ValueError(
+                f"Sample bank {self.bank_dir} has no training structures "
+                f"(all {len(self.entries)} entries have split='val')"
+            )
         self.by_key = {e["key"]: e for e in self.entries}
         self.lru_size = max(16, int(lru_size))
         self._cache: OrderedDict[str, _BankSampleHandle] = OrderedDict()
@@ -360,11 +384,12 @@ class SampleBank:
 
     def select_eval_keys(self, max_structures: int, rng: np.random.Generator) -> list[str]:
         """Select a deterministic, rare-element-covering subset of keys for fast validation."""
-        n = len(self.entries)
+        pool = self.val_entries if self.val_entries else self.train_entries
+        n = len(pool)
         if max_structures <= 0 or n <= max_structures:
-            return [e["key"] for e in self.entries]
+            return [e["key"] for e in pool]
         by_elem: dict[int, list[int]] = {}
-        for i, e in enumerate(self.entries):
+        for i, e in enumerate(pool):
             for z_val in e["elements"]:
                 by_elem.setdefault(z_val, []).append(i)
         chosen: set[int] = set()
@@ -377,7 +402,7 @@ class SampleBank:
         if len(chosen) < max_structures:
             rem = [i for i in range(n) if i not in chosen]
             chosen.update(int(i) for i in rng.choice(rem, size=max_structures - len(chosen), replace=False))
-        return [self.entries[i]["key"] for i in sorted(chosen)]
+        return [pool[i]["key"] for i in sorted(chosen)]
 
     def draw_batch_keys(
         self,
@@ -387,23 +412,23 @@ class SampleBank:
         new_weight: float = 1.0,
         element_balance_power: float = 0.25,
     ) -> list[str]:
-        """Draw structure keys with optional new-batch oversampling (Stable) or unbiased weights (Cooldown)."""
+        """Draw training structure keys with optional new-batch oversampling (Stable) or uniform weights (Cooldown)."""
         elem_counts: dict[int, int] = {}
-        for e in self.entries:
+        for e in self.train_entries:
             for z_val in e["elements"]:
                 elem_counts[z_val] = elem_counts.get(z_val, 0) + 1
 
-        weights = np.ones(len(self.entries), dtype=np.float64)
-        for i, e in enumerate(self.entries):
+        weights = np.ones(len(self.train_entries), dtype=np.float64)
+        for i, e in enumerate(self.train_entries):
             if element_balance_power > 0.0 and e["elements"]:
                 rarest = min(elem_counts[z_val] for z_val in e["elements"])
                 weights[i] *= (1.0 / max(1, rarest)) ** element_balance_power
             if focus_batches and e["batch"] in focus_batches and new_weight > 1.0:
                 weights[i] *= float(new_weight)
         weights /= weights.sum()
-        replace = len(self.entries) < batch_size
-        picked = rng.choice(len(self.entries), size=batch_size, replace=replace, p=weights)
-        return [self.entries[int(i)]["key"] for i in picked]
+        replace = len(self.train_entries) < batch_size
+        picked = rng.choice(len(self.train_entries), size=batch_size, replace=replace, p=weights)
+        return [self.train_entries[int(i)]["key"] for i in picked]
 
 
 def _clone_sd(module: nn.Module) -> dict[str, torch.Tensor]:
@@ -525,13 +550,18 @@ def train_continual_wsd(
     rng = np.random.default_rng(seed)
 
     bank = SampleBank(bank_dir, lru_size=lru_size)
-    all_batches = sorted({e["batch"] for e in bank.entries})
+    all_batches = sorted({e["batch"] for e in bank.train_entries})
 
     # Load from existing WSD trunk (preserving live weights + EMA + AdamW moments) or initialize fresh trunk
     trunk_state = None
     if resume_trunk is not None and Path(resume_trunk).is_file():
         trunk_state = torch.load(resume_trunk, map_location="cpu", weights_only=False)
         bridge, decoder, base_cfg, _ = load_bridge_decoder(weights=base_weights, device=dev)
+        if base_cfg.get("arch") == "AttnResXBridge":
+            raise ValueError(
+                "pxd-continual SampleBank caches 3-depth DualParityBridge features; "
+                "use pxd-finetune for 7-depth AttnResBridge checkpoints"
+            )
         bridge.load_state_dict(trunk_state["bridge"], strict=True)
         decoder.load_state_dict(trunk_state["student"], strict=True)
         ema_bridge = {k: v.to(dev) for k, v in trunk_state["ema_bridge"].items()}
@@ -540,6 +570,11 @@ def train_continual_wsd(
         prev_batches = set(trunk_state.get("seen_batches", []))
     else:
         bridge, decoder, base_cfg, _ = load_bridge_decoder(weights=base_weights, device=dev)
+        if base_cfg.get("arch") == "AttnResXBridge":
+            raise ValueError(
+                "pxd-continual SampleBank caches 3-depth DualParityBridge features; "
+                "use pxd-finetune for 7-depth AttnResBridge checkpoints"
+            )
         ema_bridge = _clone_sd(bridge)
         ema_student = _clone_sd(decoder)
         prev_steps = 0
@@ -565,17 +600,20 @@ def train_continual_wsd(
         param_groups.append(dict(params=list(decoder.parameters()), lr=dlr, base_lr=dlr))
     trainable_params = [p for g in param_groups for p in g["params"] if p.requires_grad]
 
+    target_lrs = [float(g["base_lr"]) for g in param_groups]
     opt = torch.optim.AdamW(param_groups, weight_decay=0.0)
     if trunk_state is not None and trunk_state.get("scope") == scope and "optimizer" in trunk_state:
         opt.load_state_dict(trunk_state["optimizer"])
-        for g in opt.param_groups:
-            g["lr"] = g["base_lr"]
+        for g, new_lr in zip(opt.param_groups, target_lrs):
+            g["base_lr"] = new_lr
+            g["lr"] = new_lr
 
     eval_keys = bank.select_eval_keys(eval_structures, np.random.default_rng(seed))
     pre_val = _eval_bank_keys(bank, eval_keys, bridge, decoder, dev)
     print(
-        f"[pxd-continual beta] bank={len(bank.entries)} eval_subset={len(eval_keys)} "
-        f"focus_batches={sorted(focus_set)} prev_stable_steps={prev_steps} pre_val={pre_val:.4f}%",
+        f"[pxd-continual beta] bank_train={len(bank.train_entries)} bank_val={len(bank.val_entries)} "
+        f"eval_subset={len(eval_keys)} focus_batches={sorted(focus_set)} "
+        f"prev_stable_steps={prev_steps} pre_val={pre_val:.4f}%",
         flush=True,
     )
 
@@ -643,7 +681,7 @@ def train_continual_wsd(
     tmp_trunk.replace(trunk_path)
     print(f"[pxd-continual beta] saved warm WSD trunk -> {trunk_path} (total_stable_steps={total_stable})", flush=True)
 
-    # ==================== PHASE 2: UNBIASED COOLDOWN (DECAY) -> RELEASE ====================
+    # ==================== PHASE 2: UNIFORM FULL-BANK COOLDOWN (DECAY) -> RELEASE ====================
     post_ema_val = None
     if release_out is not None:
         l1_acc = 0.0
@@ -654,7 +692,7 @@ def train_continual_wsd(
             for g in opt.param_groups:
                 g["lr"] = g["base_lr"] * c_mult
 
-            # Strictly unbiased uniform sampling across the entire universal bank (new_weight=1.0, power=0.0)!
+            # Uniform structure sampling across all training entries (new_weight=1.0, power=0.0)!
             keys = bank.draw_batch_keys(
                 grad_accum, rng, focus_batches=None, new_weight=1.0, element_balance_power=0.0
             )
@@ -695,7 +733,9 @@ def train_continual_wsd(
             continual_info=dict(
                 pxd_bridge_version=__version__,
                 bank_structures=len(bank.entries),
-                distinct_elements=len({z for e in bank.entries for z in e["elements"]}),
+                train_structures=len(bank.train_entries),
+                val_structures=len(bank.val_entries),
+                distinct_elements=len({z for e in bank.train_entries for z in e["elements"]}),
                 batches=all_batches,
                 total_stable_steps=total_stable,
                 cooldown_steps=cooldown_steps,
@@ -715,6 +755,8 @@ def train_continual_wsd(
 
     summary = dict(
         bank_structures=len(bank.entries),
+        train_structures=len(bank.train_entries),
+        val_structures=len(bank.val_entries),
         batches=all_batches,
         focus_batches=sorted(focus_set),
         total_stable_steps=total_stable,
@@ -734,12 +776,17 @@ def print_bank_status(bank_dir: Path):
     entries = _load_bank_index(Path(bank_dir))
     by_batch: dict[str, int] = {}
     elems: set[int] = set()
+    n_val = 0
     for e in entries:
         by_batch[e["batch"]] = by_batch.get(e["batch"], 0) + 1
         elems.update(e["elements"])
+        if e.get("split", "auto") == "val":
+            n_val += 1
     info = dict(
         bank_dir=str(bank_dir),
         total_structures=len(entries),
+        train_structures=len(entries) - n_val,
+        val_structures=n_val,
         distinct_elements=len(elems),
         batches=by_batch,
     )
@@ -780,7 +827,7 @@ def main():
     p_tr.add_argument("--trunk-out", required=True, type=Path, help="Output WSD trunk checkpoint (saves live+EMA+AdamW)")
     p_tr.add_argument("--resume-trunk", type=Path, default=None, help="Resume from existing WSD trunk checkpoint")
     p_tr.add_argument("--base-weights", type=Path, default=None, help="Initial base weights if starting a new trunk")
-    p_tr.add_argument("--release-out", "-o", type=Path, default=None, help="Optional release checkpoint exported after unbiased cooldown")
+    p_tr.add_argument("--release-out", "-o", type=Path, default=None, help="Optional release checkpoint exported after uniform full-bank cooldown")
     p_tr.add_argument("--scope", choices=["bridge", "joint", "decoder"], default="joint")
     p_tr.add_argument("--stable-steps", type=int, default=600)
     p_tr.add_argument("--cooldown-steps", type=int, default=200)
@@ -824,6 +871,7 @@ def main():
                 )
                 for p, s, pot in zip(args.chgcar, sads, pots)
             )
+        specs = _disambiguate_specs(specs)
         precached = _discover_precached_dirs(args.import_cached_dir) if args.import_cached_dir else []
         ingest_to_bank(
             bank_dir=args.bank,
