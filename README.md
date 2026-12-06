@@ -8,7 +8,7 @@
 > **Paper**: [*Universal Interatomic Potentials Already Know Electron Density*](https://arxiv.org/abs/2611.41300) ([arXiv:2611.41300](https://arxiv.org/abs/2611.41300) · [PDF](https://arxiv.org/pdf/2611.41300))
 
 <p align="center">
-  <img src="assets/fig1_architecture.png" alt="PxD-Bridge architecture: frozen EqV3 OMat-G blocks 2, 4, and Norm (7) extracting dual-parity representations X+ and X- through the Dual-parity Bridge into EdenGNN-Uni Conv. 3" width="56%" />
+  <img src="assets/fig1_architecture.png" alt="Figure 1: From off-equilibrium force pretraining (EqV3 OMat-G) to 3D valence electron density, perturbation charge response, and Kohn–Sham band structures via PxD-Distill (zero-DFT) and PxD-Bridge-Uni" width="96%" />
 </p>
 
 **PxD-Bridge** predicts the valence pseudo-density of periodic, nonmagnetic materials by grafting frozen representations from a universal interatomic potential trained on >100M energies and forces (**EqV3 OMat-G**) onto a universal electron-density decoder (**EdenGNN-Uni**) through a dual-parity $O(3)$-equivariant bridge.
