@@ -35,11 +35,12 @@ from torch import nn
 from . import __version__
 from .density import (
     ProbeGrid,
+    build_bridge_decoder_from_config,
     build_graph_inputs,
     load_bridge_decoder,
     prepare_atoms,
 )
-from .encoder import OMAT_SHA256, Encoder
+from .encoder import OMAT_SHA256, Encoder, resolve_device
 from .finetune import (
     SampleSpec,
     _disambiguate_specs,
@@ -48,7 +49,7 @@ from .finetune import (
     _load_manifest,
     _resolve_list,
 )
-from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
+from .sad import compute_sad_from_potcar, read_chgcar, read_chgcar_header, read_reference_sad
 
 IMP_POOL_SIZE = 65536
 DEFAULT_BRIDGE_LR = 5e-5
@@ -108,7 +109,12 @@ def ingest_to_bank(
     if not items:
         raise ValueError("Supply at least one input structure to ingest")
 
-    dev = torch.device(device)
+    if not (0.0 <= float(val_fraction) < 1.0):
+        raise ValueError(f"val_fraction must be in [0.0, 1.0), got {val_fraction}")
+    if val_probes <= 0:
+        raise ValueError(f"val_probes must be positive, got {val_probes}")
+
+    dev = resolve_device(device)
     encoder: Encoder | None = None
     rng = np.random.default_rng(seed)
     added = 0
@@ -122,19 +128,43 @@ def ingest_to_bank(
             split = str(spec.split)
             if split not in ("train", "val", "auto"):
                 raise ValueError(f"Unsupported split {split!r} in {name}")
+            if spec.sad_chgcar is None and spec.potcar is None:
+                raise ValueError(f"Sample {name} requires either sad_chgcar or potcar")
+            # Fast header-only geometry check before decompressing volumetric CHGCAR or computing FFT SAD
+            atoms_hdr = prepare_atoms(read_chgcar_header(spec.chgcar))
+            key_hdr = _geometry_cache_key(atoms_hdr)
+            sdir_hdr = samples_root / key_hdr
+            if key_hdr in known and (sdir_hdr / "features.pt").is_file() and (sdir_hdr / "delta.npy").is_file():
+                if split in ("train", "val"):
+                    known[key_hdr]["split"] = split
+                elif "split" not in known[key_hdr]:
+                    known[key_hdr]["split"] = "auto"
+                skipped += 1
+                continue
+
             atoms_raw, total_rho = read_chgcar(spec.chgcar)
             shape = total_rho.shape
             if spec.sad_chgcar is not None:
                 sad_rho = read_reference_sad(spec.sad_chgcar, atoms_raw)
-            elif spec.potcar is not None:
-                sad_rho = compute_sad_from_potcar(atoms_raw, shape, spec.potcar)
+                if sad_rho.shape != shape:
+                    raise ValueError(
+                        f"SAD shape {sad_rho.shape} != CHGCAR shape {shape} for {name}"
+                    )
             else:
-                raise ValueError(f"Sample {name} requires either sad_chgcar or potcar")
+                sad_rho = compute_sad_from_potcar(atoms_raw, shape, spec.potcar)
         else:
             name, d = payload
             split = "auto"
             with np.load(d / "geometry.npz", allow_pickle=False) as g:
                 atoms_raw = Atoms(numbers=g["numbers"], positions=g["positions"], cell=g["cell"], pbc=True)
+            atoms_hdr = prepare_atoms(atoms_raw)
+            key_hdr = _geometry_cache_key(atoms_hdr)
+            sdir_hdr = samples_root / key_hdr
+            if key_hdr in known and (sdir_hdr / "features.pt").is_file() and (sdir_hdr / "delta.npy").is_file():
+                if "split" not in known[key_hdr]:
+                    known[key_hdr]["split"] = "auto"
+                skipped += 1
+                continue
             total_rho = np.load(d / "total.npy", mmap_mode="r", allow_pickle=False)
             sad_rho = np.load(d / "sad.npy", mmap_mode="r", allow_pickle=False)
             shape = total_rho.shape
@@ -169,7 +199,12 @@ def ingest_to_bank(
         probes = ProbeGrid(atoms, shape_arr)
 
         # Partition fixed validation voxels from training voxels
-        n_val = max(1, min(val_probes, int(round(n_grid * val_fraction))))
+        if split == "val":
+            n_val = min(val_probes, n_grid)
+        else:
+            n_val = max(1, min(val_probes, int(round(n_grid * val_fraction))))
+            if n_grid > 1:
+                n_val = min(n_val, n_grid - 1)
         val_idx = np.sort(rng.choice(n_grid, size=n_val, replace=False)).astype(np.int64)
         mask = np.ones(n_grid, dtype=bool)
         mask[val_idx] = False
@@ -316,18 +351,22 @@ class _BankSampleHandle:
             self.val_set = set(pool["val_idx"].tolist())
 
     def sample_train_probes(self, count: int, importance_fraction: float, rng: np.random.Generator):
-        n_imp = int(round(count * importance_fraction))
+        imp_frac = float(np.clip(importance_fraction, 0.0, 1.0))
+        n_imp = int(round(count * imp_frac))
         n_unif = count - n_imp
         parts = []
         if n_unif > 0:
-            # Fast rejection against tiny 2% val_set to keep train/val voxels strictly disjoint
-            u_cand = rng.integers(0, self.n_grid, size=int(n_unif * 1.15) + 16)
-            u_keep = [int(i) for i in u_cand if int(i) not in self.val_set][:n_unif]
-            while len(u_keep) < n_unif:
-                c = int(rng.integers(0, self.n_grid))
-                if c not in self.val_set:
-                    u_keep.append(c)
-            parts.append(np.asarray(u_keep, dtype=np.int64))
+            if len(self.val_set) >= self.n_grid:
+                parts.append(rng.integers(0, self.n_grid, size=n_unif, dtype=np.int64))
+            else:
+                # Fast rejection against tiny ~2% val_set to keep train/val voxels strictly disjoint
+                u_cand = rng.integers(0, self.n_grid, size=int(n_unif * 1.15) + 16)
+                u_keep = [int(i) for i in u_cand if int(i) not in self.val_set][:n_unif]
+                while len(u_keep) < n_unif:
+                    c = int(rng.integers(0, self.n_grid))
+                    if c not in self.val_set:
+                        u_keep.append(c)
+                parts.append(np.asarray(u_keep, dtype=np.int64))
         if n_imp > 0:
             p_pos = rng.integers(0, len(self.imp_idx), size=n_imp)
             parts.append(self.imp_idx[p_pos].astype(np.int64))
@@ -504,10 +543,15 @@ def _step_batch(
                 (d_u.square().mean() + 1e-12).sqrt() + ((w_i * d_i.square()).mean() + 1e-12).sqrt()
             ) * s.pct_scale
             neut_pct = (pred[:n_unif].mean() - target[:n_unif].mean()).abs() * s.pct_scale
-        else:
+        elif n_unif > 0:
             l1_pct = diff.abs().mean() * s.pct_scale
             rmse_pct = (diff.square().mean() + 1e-12).sqrt() * s.pct_scale
             neut_pct = (pred.mean() - target.mean()).abs() * s.pct_scale
+        else:
+            w_i = imp_w.to(device)
+            l1_pct = (w_i * diff.abs()).mean() * s.pct_scale
+            rmse_pct = ((w_i * diff.square()).mean() + 1e-12).sqrt() * s.pct_scale
+            neut_pct = diff.new_tensor(0.0)
 
         loss = l1_pct + rmse_weight * rmse_pct + neutrality_weight * neut_pct
         (loss / bsz).backward()
@@ -546,8 +590,11 @@ def train_continual_wsd(
     if scope not in ("bridge", "joint", "decoder"):
         raise ValueError(f"Unsupported scope: {scope!r}")
 
+    if not (0.0 <= float(importance_fraction) <= 1.0):
+        raise ValueError(f"importance_fraction must be in [0.0, 1.0], got {importance_fraction}")
+
     t0 = time.time()
-    dev = torch.device(device)
+    dev = resolve_device(device)
     torch.manual_seed(seed)
     if dev.type == "cuda":
         torch.cuda.manual_seed_all(seed)
@@ -558,21 +605,41 @@ def train_continual_wsd(
 
     # Load from existing WSD trunk (preserving live weights + EMA + AdamW moments) or initialize fresh trunk
     trunk_state = None
-    if resume_trunk is not None and Path(resume_trunk).is_file():
-        trunk_state = torch.load(resume_trunk, map_location="cpu", weights_only=False)
-        bridge, decoder, base_cfg, _ = load_bridge_decoder(weights=base_weights, device=dev)
-        if base_cfg.get("arch") == "AttnResXBridge":
-            raise ValueError(
-                "pxd-continual SampleBank caches 3-depth DualParityBridge features; "
-                "use pxd-finetune for 7-depth AttnResBridge checkpoints"
+    if resume_trunk is not None:
+        resume_path = Path(resume_trunk)
+        if resume_path.is_file():
+            try:
+                trunk_state = torch.load(resume_path, map_location="cpu", weights_only=True)
+            except Exception:
+                trunk_state = torch.load(resume_path, map_location="cpu", weights_only=False)
+            for req_key in ("bridge", "student", "ema_bridge", "ema_student", "config"):
+                if req_key not in trunk_state:
+                    raise ValueError(f"Trunk checkpoint {resume_path} is missing required key {req_key!r}")
+            base_cfg = dict(trunk_state["config"])
+            if base_cfg.get("arch") == "AttnResXBridge":
+                raise ValueError(
+                    "pxd-continual SampleBank caches 3-depth DualParityBridge features; "
+                    "use pxd-finetune for 7-depth AttnResBridge checkpoints"
+                )
+            bridge, decoder = build_bridge_decoder_from_config(base_cfg)
+            bridge.load_state_dict(trunk_state["bridge"], strict=True)
+            decoder.load_state_dict(trunk_state["student"], strict=True)
+            bridge.to(dev)
+            decoder.to(dev)
+            ema_bridge = {k: v.to(dev) for k, v in trunk_state["ema_bridge"].items()}
+            ema_student = {k: v.to(dev) for k, v in trunk_state["ema_student"].items()}
+            prev_steps = int(trunk_state.get("total_stable_steps", 0))
+            prev_batches = set(trunk_state.get("seen_batches", []))
+        elif resume_path.resolve() != Path(trunk_out).resolve():
+            raise FileNotFoundError(f"--resume-trunk checkpoint not found: {resume_path}")
+        else:
+            print(
+                f"[pxd-continual beta] trunk {resume_path} does not exist yet; "
+                f"initializing fresh WSD trunk from {base_weights or 'bundled v2.0.0'}",
+                flush=True,
             )
-        bridge.load_state_dict(trunk_state["bridge"], strict=True)
-        decoder.load_state_dict(trunk_state["student"], strict=True)
-        ema_bridge = {k: v.to(dev) for k, v in trunk_state["ema_bridge"].items()}
-        ema_student = {k: v.to(dev) for k, v in trunk_state["ema_student"].items()}
-        prev_steps = int(trunk_state.get("total_stable_steps", 0))
-        prev_batches = set(trunk_state.get("seen_batches", []))
-    else:
+
+    if trunk_state is None:
         bridge, decoder, base_cfg, _ = load_bridge_decoder(weights=base_weights, device=dev)
         if base_cfg.get("arch") == "AttnResXBridge":
             raise ValueError(
@@ -587,6 +654,13 @@ def train_continual_wsd(
     # Auto-detect newly ingested batches if --focus-batch was not explicitly specified
     if focus_batches:
         focus_set = set(focus_batches)
+        unknown_batches = sorted(focus_set - set(all_batches))
+        if unknown_batches:
+            print(
+                f"[pxd-continual beta] WARNING: --focus-batch tag(s) {unknown_batches} "
+                f"not present in bank training batches {all_batches}",
+                flush=True,
+            )
     else:
         unseen_batches = set(all_batches) - prev_batches
         focus_set = unseen_batches if (unseen_batches and prev_batches) else set()
@@ -829,10 +903,15 @@ def main():
         default=None,
         help="Import existing pre-cached folders containing geometry.npz + total.npy + sad.npy",
     )
+    default_dev = "cuda" if torch.cuda.is_available() else "cpu"
     p_in.add_argument("--val-probes", type=int, default=2048)
     p_in.add_argument("--val-fraction", type=float, default=0.02)
     p_in.add_argument("--seed", type=int, default=42)
-    p_in.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    p_in.add_argument(
+        "--device",
+        default=default_dev,
+        help=f"Execution device: 'cpu', 'cuda', or 'cuda:<index>' (default: {default_dev})",
+    )
 
     # 2. train (WSD + EMA)
     p_tr = sub.add_parser("train", help="Run Warmup-Stable-Decay continual universal training + EMA release")
@@ -867,7 +946,11 @@ def main():
     p_tr.add_argument("--eval-structures", type=int, default=256)
     p_tr.add_argument("--lru-size", type=int, default=256)
     p_tr.add_argument("--seed", type=int, default=42)
-    p_tr.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    p_tr.add_argument(
+        "--device",
+        default=default_dev,
+        help=f"Execution device: 'cpu', 'cuda', or 'cuda:<index>' (default: {default_dev})",
+    )
 
     # 3. status
     p_st = sub.add_parser("status", help="Inspect Sample Bank summary")
@@ -877,6 +960,11 @@ def main():
     if args.cmd == "status":
         print_bank_status(args.bank)
         return
+
+    try:
+        dev_str = str(resolve_device(args.device))
+    except (RuntimeError, ValueError) as exc:
+        parser.error(str(exc))
 
     if args.cmd == "ingest":
         specs = []
@@ -888,14 +976,19 @@ def main():
             n = len(args.chgcar)
             sads = _resolve_list(args.sad_chgcar, n, "--sad-chgcar")
             pots = _resolve_list(args.potcar, n, "--potcar")
+            for p, s, pot in zip(args.chgcar, sads, pots):
+                if s is None and pot is None:
+                    p_in.error("With --chgcar, supply either --sad-chgcar or --potcar for every file")
             specs.extend(
                 SampleSpec(
-                    name=p.parent.name or p.stem, chgcar=p, sad_chgcar=s, potcar=pot
+                    name=p.parent.name or p.name, chgcar=p, sad_chgcar=s, potcar=pot
                 )
                 for p, s, pot in zip(args.chgcar, sads, pots)
             )
         specs = _disambiguate_specs(specs)
         precached = _discover_precached_dirs(args.import_cached_dir) if args.import_cached_dir else []
+        if not specs and not precached:
+            p_in.error("Supply at least one input source (--manifest, --data-dir, --chgcar, or --import-cached-dir)")
         ingest_to_bank(
             bank_dir=args.bank,
             eqv3_path=args.eqv3,
@@ -905,7 +998,7 @@ def main():
             val_probes=args.val_probes,
             val_fraction=args.val_fraction,
             seed=args.seed,
-            device=args.device,
+            device=dev_str,
         )
         return
 
@@ -932,7 +1025,7 @@ def main():
             eval_structures=args.eval_structures,
             lru_size=args.lru_size,
             seed=args.seed,
-            device=args.device,
+            device=dev_str,
         )
 
 

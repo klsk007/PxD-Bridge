@@ -1,0 +1,176 @@
+{
+  "n": 100,
+  "seed_ids": [
+    922806,
+    922807,
+    922808
+  ],
+  "model": {
+    "eden": {
+      "errors": {
+        "zero": 1.1433379960951633,
+        "strained": 1.401741942515655,
+        "redistribution": 15.058758244936191
+      },
+      "wins_vs_eden": {
+        "zero": 0,
+        "strained": 0,
+        "redistribution": 0
+      }
+    },
+    "random_922806": {
+      "errors": {
+        "zero": 1.84511112806744,
+        "strained": 2.0727301548063473,
+        "redistribution": 18.130551689168914
+      },
+      "wins_vs_eden": {
+        "zero": 5,
+        "strained": 6,
+        "redistribution": 17
+      },
+      "validation_rmse_percent": 12.43456313470282,
+      "epoch": 4
+    },
+    "pretrained_922806": {
+      "errors": {
+        "zero": 1.2650202106949922,
+        "strained": 1.5209725909207905,
+        "redistribution": 14.97436557519064
+      },
+      "wins_vs_eden": {
+        "zero": 33,
+        "strained": 35,
+        "redistribution": 48
+      },
+      "validation_rmse_percent": 7.9435225421511575,
+      "epoch": 4
+    },
+    "random_922807": {
+      "errors": {
+        "zero": 1.8457661855664427,
+        "strained": 2.0812753239264348,
+        "redistribution": 18.410425205827462
+      },
+      "wins_vs_eden": {
+        "zero": 6,
+        "strained": 5,
+        "redistribution": 15
+      },
+      "validation_rmse_percent": 12.176430663497205,
+      "epoch": 4
+    },
+    "pretrained_922807": {
+      "errors": {
+        "zero": 1.2274936243308139,
+        "strained": 1.461811325966637,
+        "redistribution": 14.066047255249487
+      },
+      "wins_vs_eden": {
+        "zero": 34,
+        "strained": 39,
+        "redistribution": 56
+      },
+      "validation_rmse_percent": 7.796664732015681,
+      "epoch": 4
+    },
+    "random_922808": {
+      "errors": {
+        "zero": 1.7188857936365407,
+        "strained": 1.9929852683690996,
+        "redistribution": 18.288142920371662
+      },
+      "wins_vs_eden": {
+        "zero": 6,
+        "strained": 7,
+        "redistribution": 16
+      },
+      "validation_rmse_percent": 12.048679788379644,
+      "epoch": 4
+    },
+    "pretrained_922808": {
+      "errors": {
+        "zero": 1.2519364508824937,
+        "strained": 1.4810521447036065,
+        "redistribution": 13.813856346593859
+      },
+      "wins_vs_eden": {
+        "zero": 32,
+        "strained": 39,
+        "redistribution": 58
+      },
+      "validation_rmse_percent": 8.01224587560201,
+      "epoch": 4
+    }
+  },
+  "arm": {
+    "random": {
+      "equal_seed_and_parent_mean": {
+        "zero": 1.8032543690901408,
+        "strained": 2.0489969157006285,
+        "redistribution": 18.276373271789357
+      },
+      "sd_across_three_seed_means": {
+        "zero": 0.07306606372409935,
+        "strained": 0.04869531246861746,
+        "redistribution": 0.14030748305959648
+      }
+    },
+    "pretrained": {
+      "equal_seed_and_parent_mean": {
+        "zero": 1.248150095302767,
+        "strained": 1.4879453538636778,
+        "redistribution": 14.284756392344656
+      },
+      "sd_across_three_seed_means": {
+        "zero": 0.01904766488231906,
+        "strained": 0.030176995661219473,
+        "redistribution": 0.6103856833193759
+      }
+    }
+  },
+  "random_minus_pretrained": {
+    "mean_gain_pp": {
+      "zero": 0.5551042737873745,
+      "strained": 0.5610515618369495,
+      "redistribution": 3.9916168794446896
+    },
+    "improved_parents": {
+      "zero": 94,
+      "strained": 91,
+      "redistribution": 91
+    },
+    "parent_bootstrap_95_low": {
+      "zero": 0.4639405426865294,
+      "strained": 0.46224803437877954,
+      "redistribution": 3.348860467655213
+    },
+    "parent_bootstrap_95_high": {
+      "zero": 0.6541560395277054,
+      "strained": 0.6640285795332961,
+      "redistribution": 4.623355276792555
+    }
+  },
+  "eden_minus_pretrained": {
+    "mean_gain_pp": {
+      "zero": -0.10481209920760348,
+      "strained": -0.08620341134802306,
+      "redistribution": 0.7740018525915303
+    },
+    "improved_parents": {
+      "zero": 36,
+      "strained": 37,
+      "redistribution": 52
+    },
+    "parent_bootstrap_95_low": {
+      "zero": -0.1617860961867254,
+      "strained": -0.14905310826111137,
+      "redistribution": -0.030745718888483386
+    },
+    "parent_bootstrap_95_high": {
+      "zero": -0.04284964383566157,
+      "strained": -0.020266324505610465,
+      "redistribution": 1.641115414390519
+    }
+  }
+}

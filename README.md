@@ -1,7 +1,7 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.3
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.4
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
-[![Release](https://img.shields.io/badge/release-v2.3.0-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)
+[![Release](https://img.shields.io/badge/release-v2.3.4-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **Universal interatomic potentials already encode transferable representations of electron density and its response to perturbation.**  
@@ -13,7 +13,7 @@
 
 **PxD-Bridge** predicts the valence pseudo-density of periodic, nonmagnetic materials by grafting frozen representations from a universal interatomic potential trained on >100M energies and forces (**EqV3 OMat-G**) onto a universal electron-density decoder (**EdenGNN-Uni**) through a dual-parity $O(3)$-equivariant bridge.
 
-- **Two universal checkpoints** ([v2.3.0 release](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)): bundled **`PxD-Distill (zero-DFT)`** (`v2.0.0`, distilled on 50,000 teacher crystals with zero DFT density labels) and **`PxD-Bridge-Uni`** (`pxd-bridge-eqv3-edengnn-dft1616.pt`, adapted on 1,616 real VASP `CHGCAR`s spanning all 87 elements plus 2D/1D/vacuum geometries in 2.83 h on one L40 GPU).
+- **Two universal checkpoints** ([v2.3.0 checkpoint assets](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.0)): bundled **`PxD-Distill (zero-DFT)`** (`v2.0.0`, distilled on 50,000 teacher crystals with zero DFT density labels) and **`PxD-Bridge-Uni`** (`pxd-bridge-eqv3-edengnn-dft1616.pt`, adapted on 1,616 real VASP `CHGCAR`s spanning all 87 elements plus 2D/1D/vacuum geometries in 2.83 h on one L40 GPU).
 - **Direct VASP `CHGCAR(.gz)` & PAW export (`pxd-predict`, `pxd-npz2chgcar`)**: Pure-Python VASP5 `CHGCAR` generation (zero `f2py`/`pymatgen`), built-in reciprocal-space PAW superposition of atomic densities (`--potcar`), and optional PAW `augmentation occupancies` (`--aug-ckpt`) for direct VASP `ICHARG=1` / `ICHARG=11` restarts.
 - **Few-shot domain fine-tuning (`pxd-finetune`)**: Adapts to custom chemistries, surfaces, or functionals from 1–20 `CHGCAR`s in ~0.5–2 min on a single GPU while keeping EqV3 frozen.
 - **Continual universal scaling (`pxd-continual`, Beta)**: Memory-mapped Sample Bank + Warmup–Stable–Decay (WSD) + adaptive EMA engine for scaling universal checkpoints across growing VASP repositories without full-dataset retraining.
@@ -43,11 +43,11 @@ All errors are zero-calibration means (% of total valence electron count $N_e$) 
 | — Atomic rattle (288 pairs) | $E_{\Delta,N_e}$ | 0.5371% | 0.4323% | **0.3407%** | **284 / 288** (`98.6%`) | **287 / 288** (`99.7%`) |
 | **Four MoS₂ nanotubes (OOD vacuum)** | **Total density $E_\rho$** | 1.0408% | 0.9849% | **0.9500%** | **4 / 4** (`100%`) | **4 / 4** (`100%`) |
 
-Per-crystal and per-element archives: [`benchmarks/dft1616/`](benchmarks/dft1616) ([bulk1000_scores.csv](benchmarks/dft1616/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1616/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1616/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1616/periodic578_by_element.csv), [tubes.json](benchmarks/dft1616/tubes.json), [summary.json](benchmarks/dft1616/summary.json)).
+Per-crystal and per-element archives: [`benchmarks/dft1616/`](benchmarks/dft1616) ([dft1616_manifest.json](benchmarks/dft1616/dft1616_manifest.json), [bulk1000_scores.csv](benchmarks/dft1616/bulk1000_scores.csv), [strain100_scores.csv](benchmarks/dft1616/strain100_scores.csv), [periodic578_per_pair.csv](benchmarks/dft1616/periodic578_per_pair.csv), [periodic578_by_element.csv](benchmarks/dft1616/periodic578_by_element.csv), [tubes.json](benchmarks/dft1616/tubes.json), [summary.json](benchmarks/dft1616/summary.json); matched Eden-FT-1616 control in [eden_ft1616_control.json](benchmarks/eden_ft1616_control.json)).
 
 ### 2. Downstream VASP non-SCF band structures (`ICHARG=11`) & SCF restarts (`ICHARG=1`)
 
-Evaluated across 100 held-out unperturbed and 100 matched perturbed crystals (57 strain + 43 rattle, 68 elements; [`benchmarks/band_scf_100/`](benchmarks/band_scf_100)) plus the out-of-distribution $n=17$ MoS₂ nanotube:
+Evaluated across 100 held-out unperturbed and 100 matched perturbed crystals (57 strain + 43 rattle, 68 elements; [`benchmarks/band_scf_100/`](benchmarks/band_scf_100)) plus the out-of-distribution $n=17$ (102-atom) and $n=28$ (168-atom) MoS₂ nanotubes:
 
 | Benchmark | Metric | EdenGNN-Uni | `PxD-Distill (zero-DFT)` | **`PxD-Bridge-Uni`** | `PxD-Bridge-Uni` vs. Eden |
 |---|---|---:|---:|---:|---:|
@@ -58,13 +58,14 @@ Evaluated across 100 held-out unperturbed and 100 matched perturbed crystals (57
 | — Nonmetal band gap ($n=44$) | Gap MAE (meV) | 169.5 | 149.0 | **123.5** | `-27.1%` (`32 / 44` wins) |
 | Paired gap shift ($n=43$) | $\|\Delta E_g\|$ MAE (meV) / Pearson $R$ | 105.7 / 0.892 | 78.5 / 0.942 | **70.6 / 0.955** | `-33.2%` (`30 / 43` wins) |
 | MoS₂ nanotube ($n=17$, OOD) | Shift-aligned 1D band MAE (meV) | 18.0 | 15.6 | **6.0** | **3× lower** (`-66.7%`) |
+| MoS₂ nanotube ($n=28$, OOD) | Shift-aligned 1D band MAE (meV) | 21.0 | 17.5 | **7.9** | **2.7× lower** (`-62.6%`) |
 
 <details>
-<summary><b>Ablation studies: non-pretrained EqV3 control, v1.0.0 baseline &amp; X⁻ parity ablation</b> (click to expand)</summary>
+<summary><b>Ablation studies: non-pretrained EqV3 control, shallow B1–B3 masking, v1.0.0 baseline &amp; X⁻ parity ablation</b> (click to expand)</summary>
 
 #### Matched non-pretrained EqV3 ablation (frozen random-init backbone)
 
-Trained with a frozen randomly initialized EqV3 backbone (`seed=922806`, parameter SHA-256 `09253cc4e8758732f15adcb5a0447ecaf554a678a4d7fba19074208cef1438e3`) under the exact `v2.0.0` architecture (`2,829,951` trainable parameters), independent per-degree RMS calibration, 50,000 teacher crystals, and 4+6 epoch schedule ([random_eqv3_ablation_locked.json](benchmarks/random_eqv3_ablation_locked.json), [random_eqv3_ablation_578.json](benchmarks/random_eqv3_ablation_578.json)):
+Trained with a frozen randomly initialized EqV3 backbone (`seed=922806`, parameter SHA-256 `09253cc4e8758732f15adcb5a0447ecaf554a678a4d7fba19074208cef1438e3`) under the exact `v2.0.0` architecture (`2,829,951` trainable parameters), independent per-degree RMS calibration, 50,000 teacher crystals, and 4+6 epoch schedule ([random_eqv3_ablation_locked.json](benchmarks/random_eqv3_ablation_locked.json), [random_eqv3_ablation_578.json](benchmarks/random_eqv3_ablation_578.json), three-seed control in [three_seed_pretraining_control.json](benchmarks/three_seed_pretraining_control.json), causal shallow B1–B3 masking in [shallow_b123_ablation.json](benchmarks/shallow_b123_ablation.json)):
 
 | Benchmark | Metric | `v2.0.0` (OMat24 pretrained) | `v2.0.0` (random EqV3) | `v1.0.0` (pretrained) | EdenGNN-Uni | Pretrained vs. random `v2` ($\Delta$ pp / wins) |
 |---|---|---:|---:|---:|---:|---:|
@@ -225,9 +226,9 @@ python analysis/depth_attnres/plot_depth_attnres.py
 | EdenGNN-Uni VASP pseudo-density teacher | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
 
 <details>
-<summary><b>Release history (v2.0.0 – v2.3.3)</b> (click to expand)</summary>
+<summary><b>Release history (v2.0.0 – v2.3.4)</b> (click to expand)</summary>
 
-- **v2.3.1 – v2.3.3**: Added `pxd-continual` (Beta) `mmap` Sample Bank + WSD + adaptive EMA continual universal pretraining engine; added 7-block `AttnResBridge` support, `--feature-cache-dir`, and geometry-deduplicated `--replay-manifest` / `--replay-data-dir` to `pxd-finetune`; hardened persistent `split="val"` holdout isolation, optional resumed-trunk LR inheritance/overrides, and 3-component + inline-comment VASP `CHGCAR` parsing.
+- **v2.3.1 – v2.3.4**: Added `pxd-continual` (Beta) `mmap` Sample Bank + WSD + adaptive EMA continual universal pretraining engine; added 7-block `AttnResBridge` support, `--feature-cache-dir`, and fast header-deduplicated `--replay-manifest` / `--replay-data-dir` to `pxd-finetune`; hardened multi-GPU `cuda:<index>` placement, VASP 6.4+ HDF5 species tokens & fractional-valency / multi-block `POTCAR` parsing, Horvitz–Thompson pure-importance weighting, self-contained WSD trunk resumption, and archived all paper control/ablation datasets (`shallow_b123_ablation.json`, `eden_ft1616_control.json`, `three_seed_pretraining_control.json`, `tube_n28_summary.json`, `dft1616_manifest.json`, `attn_stats_pert_probe.json`).
 - **v2.3.0**: Added 7-block $O(3)$-equivariant `AttnResBridge` attribution probe (`pxd_bridge.attnres`), 100-pair downstream VASP `ICHARG=11` band / `ICHARG=1` SCF benchmarks (`benchmarks/band_scf_100/`), and Extended Data Fig. 1 scripts (`analysis/depth_attnres/`).
 - **v2.2.0**: Native pure-Python VASP5 `CHGCAR(.gz)` export, optional PAW `augmentation occupancies` (`--aug-ckpt`), `--normalize-nelect`, and `pxd-npz2chgcar`.
 - **v2.1.0 – v2.1.1**: Added `pxd-finetune` (stratified uniform + variance-reduced Horvitz–Thompson voxel sampling, neutrality regularization, L2-SP anchoring), built-in reciprocal-space `POTCAR` SAD (`pxd_bridge.sad`), and the universal `PxD-Bridge-Uni` (`DFT-1616`) checkpoint.

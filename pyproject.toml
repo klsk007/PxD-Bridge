@@ -22,6 +22,12 @@ dependencies = [
     "omegaconf>=2.3",
 ]
 
+[project.urls]
+Homepage = "https://github.com/klsk007/PxD-Bridge"
+Repository = "https://github.com/klsk007/PxD-Bridge"
+Releases = "https://github.com/klsk007/PxD-Bridge/releases"
+Paper = "https://arxiv.org/abs/2611.41300"
+
 [project.scripts]
 pxd-predict = "pxd_bridge.cli:main"
 pxd-finetune = "pxd_bridge.finetune:main"

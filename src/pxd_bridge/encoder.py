@@ -22,13 +22,38 @@ def verify_weights(path, expected):
         )
 
 
+def resolve_device(device) -> torch.device:
+    """Validate a PyTorch device ('cpu', 'cuda', or 'cuda:<index>') and check CUDA availability."""
+    try:
+        dev = torch.device(device)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid device {device!r}; expected 'cpu', 'cuda', or 'cuda:<index>'"
+        ) from exc
+    if dev.type not in ("cpu", "cuda"):
+        raise ValueError(
+            f"Unsupported device type {dev.type!r} in {device!r}; expected 'cpu' or 'cuda'"
+        )
+    if dev.type == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                f"CUDA device {str(dev)!r} requested, but torch.cuda.is_available() is False "
+                f"(pass --device cpu to run on CPU)"
+            )
+        if dev.index is not None and dev.index >= torch.cuda.device_count():
+            raise ValueError(
+                f"CUDA device index {dev.index} out of range (device_count={torch.cuda.device_count()})"
+            )
+    return dev
+
+
 class Encoder:
     def __init__(self, path, device):
         from fairchem.core import OCPCalculator
         from fairchem.core.datasets import data_list_collater
 
         verify_weights(path, OMAT_SHA256)
-        self.device = torch.device(device)
+        self.device = resolve_device(device)
         self.collate = data_list_collater
         self.calc = OCPCalculator(
             checkpoint_path=str(path), cpu=self.device.type == "cpu", seed=0
@@ -37,7 +62,7 @@ class Encoder:
         trainer.scaler = None
         if trainer.ema is not None:
             trainer.ema.copy_to()
-        self.model = trainer._unwrapped_model.eval().requires_grad_(False)
+        self.model = trainer._unwrapped_model.to(self.device).eval().requires_grad_(False)
         self.model.regress_forces = False
         self.model.regress_stress = False
 

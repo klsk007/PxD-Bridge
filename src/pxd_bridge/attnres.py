@@ -14,6 +14,10 @@ Replaces the fixed 3-layer B7-anchored readout (`NormalizedDualLayerReadout`) wi
 import math
 import numpy as np
 import torch
+
+if hasattr(torch.serialization, "add_safe_globals"):
+    torch.serialization.add_safe_globals([slice])
+
 from e3nn import o3
 from torch import nn
 

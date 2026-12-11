@@ -25,8 +25,8 @@ from .density import (
     load_bridge_decoder,
     prepare_atoms,
 )
-from .encoder import OMAT_SHA256, Encoder
-from .sad import compute_sad_from_potcar, read_chgcar, read_reference_sad
+from .encoder import OMAT_SHA256, Encoder, resolve_device
+from .sad import compute_sad_from_potcar, read_chgcar, read_chgcar_header, read_reference_sad
 
 
 @dataclass
@@ -74,11 +74,20 @@ class FinetuneConfig:
 
 def _geometry_cache_key(atoms) -> str:
     """Deterministic SHA-256 prefix over wrapped atomic numbers, positions, and cell."""
+    scaled = atoms.get_scaled_positions(wrap=False)
+    if (scaled < -1e-7).any() or (scaled >= 1.0 - 1e-7).any():
+        atoms_c = atoms.copy()
+        atoms_c.wrap(eps=1e-7)
+        pos = atoms_c.positions
+    else:
+        pos = atoms.positions
+    pos_r = np.round(pos, 6) + 0.0
+    cell_r = np.round(atoms.cell.array, 6) + 0.0
     h = hashlib.sha256()
     h.update(OMAT_SHA256.encode("ascii"))
     h.update(np.ascontiguousarray(atoms.numbers, dtype=np.int64).tobytes())
-    h.update(np.ascontiguousarray(np.round(atoms.positions, 6), dtype=np.float64).tobytes())
-    h.update(np.ascontiguousarray(np.round(atoms.cell.array, 6), dtype=np.float64).tobytes())
+    h.update(np.ascontiguousarray(pos_r, dtype=np.float64).tobytes())
+    h.update(np.ascontiguousarray(cell_r, dtype=np.float64).tobytes())
     return h.hexdigest()[:24]
 
 
@@ -509,7 +518,7 @@ def finetune(config: FinetuneConfig):
         raise ValueError(f"Unsupported scope: {config.scope!r}")
 
     t0 = time.time()
-    device = torch.device(config.device)
+    device = resolve_device(config.device)
     torch.manual_seed(config.seed)
     if device.type == "cuda":
         torch.cuda.manual_seed_all(config.seed)
@@ -579,7 +588,7 @@ def finetune(config: FinetuneConfig):
     replay_samples: list[_CachedSample] = []
     skipped_replay = 0
     for s in replay_specs:
-        cand_key = _geometry_cache_key(prepare_atoms(read_chgcar(s.chgcar)[0]))
+        cand_key = _geometry_cache_key(prepare_atoms(read_chgcar_header(s.chgcar)))
         if cand_key in seen_replay_keys:
             skipped_replay += 1
             continue
@@ -1083,10 +1092,20 @@ def main():
         help="Fraction of replay pool mixed per pass via element-stratified sampling (default 0.3)",
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    default_dev = "cuda" if torch.cuda.is_available() else "cpu"
+    parser.add_argument(
+        "--device",
+        default=default_dev,
+        help=f"Execution device: 'cpu', 'cuda', or 'cuda:<index>' (default: {default_dev})",
+    )
     parser.add_argument("--no-full-eval", action="store_true")
     parser.add_argument("--metrics-out", type=Path, default=None)
     args = parser.parse_args()
+
+    try:
+        dev_str = str(resolve_device(args.device))
+    except (RuntimeError, ValueError) as exc:
+        parser.error(str(exc))
 
     if args.manifest is not None:
         specs = _load_manifest(args.manifest)
@@ -1096,11 +1115,16 @@ def main():
         n = len(args.chgcar)
         sads = _resolve_list(args.sad_chgcar, n, "--sad-chgcar")
         pots = _resolve_list(args.potcar, n, "--potcar")
-        if all(x is None for x in sads) and all(x is None for x in pots):
-            parser.error("With --chgcar, supply either --sad-chgcar or --potcar")
+        for p, s, pot in zip(args.chgcar, sads, pots):
+            if s is None and pot is None:
+                parser.error("With --chgcar, supply either --sad-chgcar or --potcar for every file")
         specs = [
             SampleSpec(
-                name=f"{p.parent.name}/{p.name}" if n > 1 else p.parent.name or p.stem,
+                name=(
+                    f"{p.parent.name}/{p.name}"
+                    if (n > 1 and p.parent.name)
+                    else (p.parent.name or p.name)
+                ),
                 chgcar=p,
                 sad_chgcar=s,
                 potcar=pot,
@@ -1117,9 +1141,22 @@ def main():
         )
         vpots = _resolve_list(vpot_src, nv, "--val-potcar")
         for p, s, pot in zip(args.val_chgcar, vsads, vpots):
+            if s is None and pot is None:
+                auto_sad = next(
+                    (p.parent / nm for nm in ("SAD.CHGCAR", "SAD.CHGCAR.gz") if (p.parent / nm).is_file()),
+                    None,
+                )
+                auto_pot = (p.parent / "POTCAR") if (p.parent / "POTCAR").is_file() else None
+                s, pot = auto_sad, auto_pot
+            if s is None and pot is None:
+                parser.error(
+                    f"Validation CHGCAR {p} requires --val-potcar, --val-sad-chgcar, "
+                    f"a single shared --potcar, or a sibling POTCAR / SAD.CHGCAR(.gz)"
+                )
+            vname = f"val/{p.parent.name}/{p.name}" if p.parent.name else f"val/{p.name}"
             specs.append(
                 SampleSpec(
-                    name=f"val/{p.parent.name}/{p.name}",
+                    name=vname,
                     chgcar=p,
                     sad_chgcar=s,
                     potcar=pot,
@@ -1158,7 +1195,7 @@ def main():
         replay_samples=replay_specs,
         replay_ratio=args.replay_ratio,
         seed=args.seed,
-        device=args.device,
+        device=dev_str,
         full_grid_eval=not args.no_full_eval,
         metrics_out=args.metrics_out,
     )

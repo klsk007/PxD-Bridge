@@ -2,6 +2,10 @@
 
 import math
 import torch
+
+if hasattr(torch.serialization, "add_safe_globals"):
+    torch.serialization.add_safe_globals([slice])
+
 from e3nn import o3
 from torch import nn
 

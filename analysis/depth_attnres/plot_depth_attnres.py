@@ -1,9 +1,10 @@
-"""Generate publication-grade 4-panel depth-attention attribution figure for PxD-Bridge.
+"""Generate publication-grade 5-panel depth-attention attribution figure for PxD-Bridge.
 
 Outputs:
   - fig_depth_attnres.pdf (vector, Nature double-column width 180 mm)
   - fig_depth_attnres.png (300 dpi preview)
 """
+import argparse
 import json
 from pathlib import Path
 
@@ -22,6 +23,15 @@ def load_matrix(stats_block):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--extra-pdf-dir",
+        type=Path,
+        default=None,
+        help="Optional additional directory to export fig_depth_attnres.pdf / ed_attnres_probe.pdf",
+    )
+    args = parser.parse_args()
+
     mpl.rcParams.update(
         {
             "font.family": "sans-serif",
@@ -219,11 +229,10 @@ def main():
     png_path = HERE / "fig_depth_attnres.png"
     fig.savefig(pdf_path, bbox_inches="tight")
     fig.savefig(png_path, dpi=300, bbox_inches="tight")
-    # Also copy PDF directly into paper/ folder for immediate LaTeX inclusion
-    paper_dir = HERE.parents[2] / "paper"
-    if paper_dir.is_dir():
-        fig.savefig(paper_dir / "fig_depth_attnres.pdf", bbox_inches="tight")
-        fig.savefig(paper_dir / "ed_attnres_probe.pdf", bbox_inches="tight")
+    if args.extra_pdf_dir is not None:
+        args.extra_pdf_dir.mkdir(parents=True, exist_ok=True)
+        fig.savefig(args.extra_pdf_dir / "fig_depth_attnres.pdf", bbox_inches="tight")
+        fig.savefig(args.extra_pdf_dir / "ed_attnres_probe.pdf", bbox_inches="tight")
     print(f"Saved: {pdf_path}\nSaved: {png_path}")
 
 

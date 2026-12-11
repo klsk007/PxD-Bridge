@@ -11,29 +11,54 @@ from pathlib import Path
 
 import numpy as np
 from ase import Atoms
-from ase.calculators.vasp import VaspChargeDensity
 from ase.data import atomic_numbers, chemical_symbols
 from scipy.fft import fftfreq, irfftn, rfftfreq
 from scipy.interpolate import CubicSpline
 
 
-def _parse_single_potcar_block(lines):
-    """Extract (atomic_number, CubicSpline) from one VASP PAW POTCAR dataset block."""
+def _clean_vasp_species_symbol(token: str) -> str:
+    """Normalize VASP species tokens (e.g. 'Na_pv/6a2f546d', 'W_sv', 'H.5', 'H1.5') to standard element symbols."""
+    base = token.strip().split("/")[0].split("_")[0]
+    m = re.match(r"^([A-Za-z]{1,2})(?:[0-9.]*)$", base)
+    if m:
+        sym = m.group(1).capitalize()
+        if sym in atomic_numbers:
+            return sym
+    if base in atomic_numbers:
+        return base
+    raise ValueError(f"Unrecognized VASP element symbol token: {token!r}")
+
+
+def _potcar_block_z(lines) -> int:
     symbol = None
     for line in lines[:25]:
-        m = re.search(r"VRHFIN\s*=\s*([A-Za-z]{1,2})\s*:", line)
+        m = re.search(r"VRHFIN\s*=\s*([A-Za-z]{1,2})[^:]*:", line)
         if m:
-            symbol = m.group(1)
-            break
+            cand = m.group(1).capitalize()
+            if cand in atomic_numbers:
+                symbol = cand
+                break
     if symbol is None:
-        # Fallback to first header token, e.g. 'PAW_PBE Si 05Jan2001' or 'PAW_PBE W_pv ...'
+        # Fallback to first header token, e.g. 'PAW_PBE Si 05Jan2001', 'PAW_PBE W_pv ...', or 'PAW_PBE H.5 ...'
         for line in lines[:5]:
             toks = line.split()
             if len(toks) >= 2 and toks[0].upper().startswith(("PAW", "US")):
-                symbol = toks[1].split("_")[0]
-                break
+                try:
+                    symbol = _clean_vasp_species_symbol(toks[1])
+                    break
+                except ValueError:
+                    pass
     if symbol is None or symbol not in atomic_numbers:
-        raise ValueError(f"Could not determine element symbol from POTCAR block header: {lines[:3]}")
+        raise ValueError(
+            f"Could not determine element symbol from POTCAR block header: {lines[:3]}"
+        )
+    return atomic_numbers[symbol]
+
+
+def _parse_single_potcar_block(lines):
+    """Extract (atomic_number, CubicSpline) from one VASP PAW POTCAR dataset block."""
+    z_num = _potcar_block_z(lines)
+    symbol = chemical_symbols[z_num]
 
     stripped = [s.strip() for s in lines]
     i_charge = stripped.index("atomic pseudo charge-density")
@@ -49,27 +74,24 @@ def _parse_single_potcar_block(lines):
         bc_type=((1, 0.0), (1, 0.0)),
         extrapolate=False,
     )
-    return atomic_numbers[symbol], spline
+    return z_num, spline
+
+
+def _parse_potcar_spline_blocks(potcar_path):
+    """Parse a VASP PAW POTCAR into an ordered list of (Z, CubicSpline) blocks."""
+    return [_parse_single_potcar_block(blk) for blk in _split_potcar_blocks(potcar_path)]
 
 
 def parse_potcar_splines(potcar_path):
     """Parse a single- or multi-species VASP PAW POTCAR into {Z: CubicSpline}."""
-    path = Path(potcar_path)
-    text = path.read_text(encoding="latin1")
-    blocks = []
-    cur = []
-    for line in text.splitlines():
-        cur.append(line)
-        if line.strip().startswith("End of Dataset"):
-            blocks.append(cur)
-            cur = []
-    if not blocks and cur:
-        blocks.append(cur)
-    if not blocks:
-        raise ValueError(f"No PAW datasets found in {path}")
+    blocks = _parse_potcar_spline_blocks(potcar_path)
     splines = {}
-    for blk in blocks:
-        z, sp = _parse_single_potcar_block(blk)
+    for z, sp in blocks:
+        if z in splines and not np.allclose(splines[z].c, sp.c, rtol=1e-12, atol=1e-12):
+            raise ValueError(
+                f"POTCAR {potcar_path} contains multiple distinct PAW blocks for Z={z} "
+                f"({chemical_symbols[z]}); use compute_sad_from_potcar for species-ordered evaluation"
+            )
         splines[z] = sp
     return splines
 
@@ -103,10 +125,44 @@ def atomic_superposition(cell, frac, numbers, shape, splines):
     return sad.astype(np.float32)
 
 
+def _group_species_blocks(atoms) -> list[tuple[int, np.ndarray]]:
+    """Group atomic indices into species blocks, preserving explicit multi-block VASP headers (e.g. Ga N H.75 H1.25)."""
+    nums = np.asarray(atoms.numbers, dtype=int).tolist()
+    explicit = getattr(atoms, "info", {}).get("vasp_species_blocks")
+    if explicit:
+        expanded = [int(z_val) for z_val, cnt in explicit for _ in range(int(cnt))]
+        if expanded == nums:
+            runs = []
+            pos = 0
+            for z_val, cnt in explicit:
+                c = int(cnt)
+                if c > 0:
+                    runs.append((int(z_val), np.arange(pos, pos + c, dtype=int)))
+                    pos += c
+            return runs
+    runs = []
+    pos = 0
+    for z_val, grp in itertools.groupby(nums):
+        cnt = len(list(grp))
+        runs.append((int(z_val), np.arange(pos, pos + cnt, dtype=int)))
+        pos += cnt
+    return runs
+
+
 def compute_sad_from_potcar(atoms, shape, potcar_path):
     """Compute matched PAW SAD (e/Å³) for an ASE Atoms object on the given FFT grid."""
-    splines = parse_potcar_splines(potcar_path)
+    blocks = _parse_potcar_spline_blocks(potcar_path)
     frac = atoms.get_scaled_positions(wrap=True)
+    runs = _group_species_blocks(atoms)
+    if len(blocks) == len(runs) and [b[0] for b in blocks] == [r[0] for r in runs]:
+        # Evaluate block-by-block so multi-potential POTCARs (e.g. H.75 + H1.25) use exact per-group splines.
+        group_ids = np.empty(len(atoms), dtype=int)
+        block_splines = {}
+        for g_idx, ((_, sp), (_, idxs)) in enumerate(zip(blocks, runs), start=1):
+            group_ids[idxs] = g_idx
+            block_splines[g_idx] = sp
+        return atomic_superposition(atoms.cell.array, frac, group_ids, shape, block_splines)
+    splines = parse_potcar_splines(potcar_path)
     return atomic_superposition(atoms.cell.array, frac, atoms.numbers, shape, splines)
 
 
@@ -119,72 +175,90 @@ def _strip_vasp_comment(line: str) -> str:
     return line.strip()
 
 
+def _read_vasp_header_from_stream(f, path: Path) -> tuple[Atoms, np.ndarray]:
+    """Parse the VASP5 structure header from an open text stream without reading the volumetric grid."""
+    _comment = next(f)
+    scale_tokens = [float(x) for x in _strip_vasp_comment(next(f)).split()]
+    lat = np.array(
+        [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(3)],
+        dtype=np.float64,
+    )
+    if len(scale_tokens) == 1:
+        scale = scale_tokens[0]
+        if scale == 0.0:
+            raise ValueError(f"Zero lattice scale factor in {path}")
+        if scale < 0.0:
+            vol_raw = abs(float(np.linalg.det(lat)))
+            s_val = ((-scale) / vol_raw) ** (1.0 / 3.0)
+        else:
+            s_val = scale
+        scale_vec = np.array([s_val, s_val, s_val], dtype=np.float64)
+    elif len(scale_tokens) == 3:
+        scale_vec = np.asarray(scale_tokens, dtype=np.float64)
+        if (scale_vec <= 0.0).any():
+            raise ValueError(
+                f"Three-component VASP scale factors must all be positive in {path}: {scale_tokens}"
+            )
+    else:
+        raise ValueError(
+            f"Expected 1 or 3 scale factors on line 2 of {path}, got {len(scale_tokens)}"
+        )
+    lat = lat * scale_vec[None, :]
+    line5 = _strip_vasp_comment(next(f)).split()
+    # VASP 5+ has element symbols on line 5, counts on line 6
+    try:
+        counts = list(map(int, line5))
+        raise ValueError(f"VASP4-style CHGCAR without element symbols is unsupported: {path}")
+    except ValueError as exc:
+        if "VASP4-style" in str(exc):
+            raise
+        symbols = [_clean_vasp_species_symbol(tok) for tok in line5]
+        counts = list(map(int, _strip_vasp_comment(next(f)).split()))
+    if len(symbols) != len(counts):
+        raise ValueError(f"Species/count mismatch in {path}: {symbols} vs {counts}")
+    numbers = [atomic_numbers[s] for s, c in zip(symbols, counts) for _ in range(c)]
+    natoms = len(numbers)
+
+    coord_line = _strip_vasp_comment(next(f))
+    if coord_line.lower().startswith("s"):
+        coord_line = _strip_vasp_comment(next(f))
+    is_direct = coord_line.lower().startswith("d")
+    is_cart = coord_line.lower().startswith(("c", "k"))
+    if not (is_direct or is_cart):
+        raise ValueError(f"Unexpected coordinate mode in {path}: {coord_line!r}")
+    coords = np.array(
+        [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(natoms)],
+        dtype=np.float64,
+    )
+    if is_direct:
+        atoms = Atoms(numbers=numbers, scaled_positions=coords, cell=lat, pbc=True)
+    else:
+        coords = coords * scale_vec[None, :]
+        atoms = Atoms(numbers=numbers, positions=coords, cell=lat, pbc=True)
+    atoms.info["vasp_species_blocks"] = [
+        (int(atomic_numbers[s]), int(c)) for s, c in zip(symbols, counts)
+    ]
+    return atoms, lat
+
+
+def read_chgcar_header(path) -> Atoms:
+    """Fast structure-only reader for plain or gzipped VASP CHGCAR/POSCAR headers (skips volumetric grid)."""
+    path = Path(path)
+    opener = gzip.open if path.suffix.lower() == ".gz" else open
+    with opener(path, "rt", encoding="latin1") as f:
+        atoms, _ = _read_vasp_header_from_stream(f, path)
+    return atoms
+
+
 def read_chgcar(path):
     """Fast reader for plain or gzipped VASP CHGCAR files.
 
     Returns (atoms, density_e_per_A3) where density is float32 with shape (Nx, Ny, Nz).
     """
     path = Path(path)
-    opener = gzip.open if path.suffix == ".gz" else open
+    opener = gzip.open if path.suffix.lower() == ".gz" else open
     with opener(path, "rt", encoding="latin1") as f:
-        _comment = next(f)
-        scale_tokens = [float(x) for x in _strip_vasp_comment(next(f)).split()]
-        lat = np.array(
-            [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(3)],
-            dtype=np.float64,
-        )
-        if len(scale_tokens) == 1:
-            scale = scale_tokens[0]
-            if scale == 0.0:
-                raise ValueError(f"Zero lattice scale factor in {path}")
-            if scale < 0.0:
-                vol_raw = abs(float(np.linalg.det(lat)))
-                s_val = ((-scale) / vol_raw) ** (1.0 / 3.0)
-            else:
-                s_val = scale
-            scale_vec = np.array([s_val, s_val, s_val], dtype=np.float64)
-        elif len(scale_tokens) == 3:
-            scale_vec = np.asarray(scale_tokens, dtype=np.float64)
-            if (scale_vec <= 0.0).any():
-                raise ValueError(
-                    f"Three-component VASP scale factors must all be positive in {path}: {scale_tokens}"
-                )
-        else:
-            raise ValueError(
-                f"Expected 1 or 3 scale factors on line 2 of {path}, got {len(scale_tokens)}"
-            )
-        lat = lat * scale_vec[None, :]
-        line5 = _strip_vasp_comment(next(f)).split()
-        # VASP 5+ has element symbols on line 5, counts on line 6
-        try:
-            counts = list(map(int, line5))
-            raise ValueError(f"VASP4-style CHGCAR without element symbols is unsupported: {path}")
-        except ValueError as exc:
-            if "VASP4-style" in str(exc):
-                raise
-            symbols = line5
-            counts = list(map(int, _strip_vasp_comment(next(f)).split()))
-        if len(symbols) != len(counts):
-            raise ValueError(f"Species/count mismatch in {path}: {symbols} vs {counts}")
-        numbers = [atomic_numbers[s] for s, c in zip(symbols, counts) for _ in range(c)]
-        natoms = len(numbers)
-
-        coord_line = _strip_vasp_comment(next(f))
-        if coord_line.lower().startswith("s"):
-            coord_line = _strip_vasp_comment(next(f))
-        is_direct = coord_line.lower().startswith("d")
-        is_cart = coord_line.lower().startswith(("c", "k"))
-        if not (is_direct or is_cart):
-            raise ValueError(f"Unexpected coordinate mode in {path}: {coord_line!r}")
-        coords = np.array(
-            [list(map(float, _strip_vasp_comment(next(f)).split()[:3])) for _ in range(natoms)],
-            dtype=np.float64,
-        )
-        if is_direct:
-            atoms = Atoms(numbers=numbers, scaled_positions=coords, cell=lat, pbc=True)
-        else:
-            coords = coords * scale_vec[None, :]
-            atoms = Atoms(numbers=numbers, positions=coords, cell=lat, pbc=True)
+        atoms, lat = _read_vasp_header_from_stream(f, path)
 
         line = next(f)
         while not _strip_vasp_comment(line):
@@ -207,17 +281,7 @@ def read_chgcar(path):
 
 def read_reference_sad(path, atoms):
     """Read a precomputed SAD CHGCAR(.gz) and verify geometry match with atoms."""
-    path = Path(path)
-    if path.suffix == ".gz":
-        source, density = read_chgcar(path)
-    else:
-        data = VaspChargeDensity(str(path))
-        if len(data.chg) != 1:
-            raise ValueError(
-                "Expected a single-structure atomic superposition in the reference CHGCAR"
-            )
-        source = data.atoms[0]
-        density = np.asarray(data.chg[0], dtype=np.float32)
+    source, density = read_chgcar(path)
     if not np.array_equal(source.numbers, atoms.numbers) or not np.allclose(
         source.cell.array, atoms.cell.array, atol=1e-5, rtol=0
     ):
@@ -253,26 +317,6 @@ def _split_potcar_blocks(potcar_path):
     return blocks
 
 
-def _potcar_block_z(lines):
-    symbol = None
-    for line in lines[:25]:
-        m = re.search(r"VRHFIN\s*=\s*([A-Za-z]{1,2})\s*:", line)
-        if m:
-            symbol = m.group(1)
-            break
-    if symbol is None:
-        for line in lines[:5]:
-            toks = line.split()
-            if len(toks) >= 2 and toks[0].upper().startswith(("PAW", "US")):
-                symbol = toks[1].split("_")[0]
-                break
-    if symbol is None or symbol not in atomic_numbers:
-        raise ValueError(
-            f"Could not determine element symbol from POTCAR block header: {lines[:3]}"
-        )
-    return atomic_numbers[symbol]
-
-
 AUG_BASIS = (0, 0, 0, 1, 1, 2, 2, 3, 3)
 
 
@@ -294,13 +338,13 @@ def _init_aug_i1i2_idx(basis=AUG_BASIS):
 _I1I2_IDX, _LEN_AUG_TENSOR = _init_aug_i1i2_idx()
 
 
-def parse_potcar_paw_basis(potcar_path):
-    """Parse PAW projector angular momenta and occupancy lengths from a VASP POTCAR."""
+def _parse_potcar_paw_basis_blocks(potcar_path):
+    """Parse ordered PAW projector basis blocks [(Z, basis_entry), ...] from a VASP POTCAR."""
     positions = defaultdict(list)
     for index, l_val in enumerate(AUG_BASIS):
         positions[l_val].append(index)
 
-    basis = {}
+    blocks = []
     for blk in _split_potcar_blocks(potcar_path):
         z = _potcar_block_z(blk)
         angular_momenta = []
@@ -311,6 +355,12 @@ def parse_potcar_paw_basis(potcar_path):
         used = defaultdict(int)
         indices = []
         for l_val in angular_momenta:
+            if l_val not in positions or used[l_val] >= len(positions[l_val]):
+                raise ValueError(
+                    f"POTCAR block Z={z} ({chemical_symbols[z]}) has PAW projector angular momenta "
+                    f"{angular_momenta}, exceeding EdenGNN-Uni's supported AUG_BASIS {AUG_BASIS} "
+                    f"(max 3s, 2p, 2d, 2f projectors; standard VASP PAW_PBE potentials required)"
+                )
             indices.append(positions[l_val][used[l_val]])
             used[l_val] += 1
         n_aug = sum(
@@ -319,11 +369,30 @@ def parse_potcar_paw_basis(potcar_path):
             for l_j in angular_momenta[i:]
             for lmain in range(abs(l_i - l_j), l_i + l_j + 1, 2)
         )
-        basis[z] = {
-            "angular_momenta": angular_momenta,
-            "indices": indices,
-            "n_aug": n_aug,
-        }
+        blocks.append(
+            (
+                z,
+                {
+                    "angular_momenta": angular_momenta,
+                    "indices": indices,
+                    "n_aug": n_aug,
+                },
+            )
+        )
+    return blocks
+
+
+def parse_potcar_paw_basis(potcar_path):
+    """Parse PAW projector angular momenta and occupancy lengths from a VASP POTCAR."""
+    blocks = _parse_potcar_paw_basis_blocks(potcar_path)
+    basis = {}
+    for z, entry in blocks:
+        if z in basis and basis[z]["angular_momenta"] != entry["angular_momenta"]:
+            raise ValueError(
+                f"POTCAR {potcar_path} contains multiple distinct PAW projector bases for Z={z} "
+                f"({chemical_symbols[z]})"
+            )
+        basis[z] = entry
     return basis
 
 
@@ -378,7 +447,17 @@ def predict_eden_aug(
     from vesin import NeighborList
     from edengnn.model.model import EfficientDensity
 
-    paw_basis = parse_potcar_paw_basis(potcar_path)
+    paw_blocks = _parse_potcar_paw_basis_blocks(potcar_path)
+    runs = _group_species_blocks(atoms)
+    if len(paw_blocks) == len(runs) and [b[0] for b in paw_blocks] == [r[0] for r in runs]:
+        paw_basis = {}
+        basis_keys = np.empty(len(atoms), dtype=int)
+        for g_idx, ((_, entry), (_, idxs)) in enumerate(zip(paw_blocks, runs), start=1):
+            paw_basis[g_idx] = entry
+            basis_keys[idxs] = g_idx
+    else:
+        paw_basis = parse_potcar_paw_basis(potcar_path)
+        basis_keys = np.asarray(atoms.numbers, dtype=np.int64)
     cfg_path = (
         Path(aug_config)
         if aug_config is not None
@@ -414,7 +493,7 @@ def predict_eden_aug(
     )
     with torch.no_grad():
         aug_tensor = model(graph)["aug_tensor"].detach().cpu().numpy()
-    return irreps_to_vasp_aug(aug_tensor, z, paw_basis, lmix_max=lmix_max)
+    return irreps_to_vasp_aug(aug_tensor, basis_keys, paw_basis, lmix_max=lmix_max)
 
 
 def write_chgcar(
@@ -439,12 +518,17 @@ def write_chgcar(
         raise ValueError(f"Expected 3D density array, got shape {density.shape}")
     if not np.isfinite(density).all():
         raise ValueError("Cannot write CHGCAR with nonfinite density values")
+    if (aug_list is None) != (nele_list is None):
+        raise ValueError("Supply both aug_list and nele_list, or neither")
+
+    clean_comment = " ".join(str(comment).splitlines()).strip() or "CHGCAR generated by PxD-Bridge"
+    clean_comment = clean_comment.encode("latin1", errors="replace").decode("latin1")
 
     cell = np.asarray(atoms.cell.array, dtype=np.float64)
     vol = abs(float(np.linalg.det(cell)))
     frac = atoms.get_scaled_positions(wrap=True)
-    symbols = [chemical_symbols[int(z)] for z in atoms.numbers]
-    species_counts = [(sym, len(list(g))) for sym, g in itertools.groupby(symbols)]
+    runs = _group_species_blocks(atoms)
+    species_counts = [(chemical_symbols[z_val], len(idxs)) for z_val, idxs in runs]
     n1, n2, n3 = density.shape
 
     with tempfile.NamedTemporaryFile(
@@ -453,8 +537,8 @@ def write_chgcar(
         tmp_path = Path(tf.name)
 
     try:
-        with tmp_path.open("w", encoding="ascii", newline="\n") as f:
-            f.write(f"{comment}\n1.0\n")
+        with tmp_path.open("w", encoding="latin1", newline="\n") as f:
+            f.write(f"{clean_comment}\n1.0\n")
             for vec in cell:
                 f.write(" ".join(f"{val:.16f}" for val in vec) + "\n")
             f.write(" ".join(sym for sym, _ in species_counts) + "\n")

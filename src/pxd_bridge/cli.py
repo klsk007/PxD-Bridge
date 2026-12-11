@@ -2,11 +2,13 @@
 
 import argparse
 from pathlib import Path
+import sys
 import numpy as np
 from ase import Atoms
 from ase.io import read
 
 from . import __version__
+from .encoder import resolve_device
 from .sad import (
     compute_sad_from_potcar,
     predict_eden_aug,
@@ -99,8 +101,17 @@ def main():
         default=6,
         help="Maximum angular momentum (LMAXMIX) for PAW augmentation occupancies (default: 6)",
     )
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument(
+        "--device",
+        default="cpu",
+        help="Execution device: 'cpu', 'cuda', or 'cuda:<index>' (default: cpu)",
+    )
     args = parser.parse_args()
+
+    try:
+        dev_str = str(resolve_device(args.device))
+    except (RuntimeError, ValueError) as exc:
+        parser.error(str(exc))
 
     out_fmt = (
         ("chgcar" if _is_chgcar_path(args.output) else "npz")
@@ -108,6 +119,8 @@ def main():
         else args.format
     )
     want_chgcar = out_fmt == "chgcar" or args.chgcar_out is not None
+    if args.normalize_nelect and args.potcar is None and args.sad_chgcar is None:
+        parser.error("--normalize-nelect requires --potcar or --sad-chgcar")
     if args.aug_ckpt is not None:
         if args.potcar is None:
             parser.error("--aug-ckpt requires --potcar to parse the PAW projector basis")
@@ -126,7 +139,7 @@ def main():
     from .density import Predictor, prepare_atoms
 
     atoms_prepped = prepare_atoms(atoms)
-    delta = Predictor(args.eqv3, args.device, weights=args.weights).predict(
+    delta = Predictor(args.eqv3, dev_str, weights=args.weights).predict(
         atoms_prepped, shape
     )
 
@@ -149,7 +162,7 @@ def main():
             args.potcar,
             args.aug_ckpt,
             aug_config=args.aug_config,
-            device=args.device,
+            device=dev_str,
             lmix_max=args.lmix_max,
         )
 
@@ -175,6 +188,13 @@ def main():
         chg_targets.append(args.chgcar_out)
 
     if chg_targets:
+        if pseudo is None:
+            print(
+                "[pxd-predict] WARNING: writing deformation_density (rho - SAD) to CHGCAR "
+                "because neither --potcar nor --sad-chgcar was supplied; pass --potcar "
+                "for VASP ICHARG=1/11 total pseudo-density restarts.",
+                file=sys.stderr,
+            )
         field_to_write = pseudo if pseudo is not None else delta
         kind = "pseudo_density" if pseudo is not None else "deformation_density"
         aug_tag = " + EdenGNN-Uni PAW aug" if aug_list is not None else ""

@@ -13,7 +13,7 @@ from vesin import NeighborList
 
 from .attnres import AttnResBridge, summarize_depth_attention
 from .bridge import DualParityBridge
-from .encoder import Encoder, MODEL_SHA256, verify_weights
+from .encoder import Encoder, MODEL_SHA256, resolve_device, verify_weights
 
 DATA = Path(__file__).parent / "data"
 WEIGHTS = DATA / "pxd-bridge-eqv3-edengnn-v2.0.0.pt"
@@ -139,19 +139,8 @@ def build_graph_inputs(atoms, device):
     return z, pos, edge, vec
 
 
-def load_bridge_decoder(weights=None, device="cpu"):
-    """Load DualParityBridge (or AttnResBridge) and DensityDecoder from bundled or custom weights."""
-    device = torch.device(device)
-    if weights is None:
-        verify_weights(WEIGHTS, MODEL_SHA256)
-        ckpt_path = WEIGHTS
-    else:
-        ckpt_path = Path(weights)
-    state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
-    for key in ("bridge", "student", "config"):
-        if key not in state:
-            raise ValueError(f"Checkpoint {ckpt_path} is missing required key '{key}'")
-    cfg = state["config"]
+def build_bridge_decoder_from_config(cfg):
+    """Instantiate an uninitialized bridge (DualParityBridge or AttnResBridge) and DensityDecoder from config."""
     if cfg.get("arch") == "AttnResXBridge":
         bridge = AttnResBridge(
             width=cfg["width"],
@@ -167,6 +156,23 @@ def load_bridge_decoder(weights=None, device="cpu"):
             width=cfg["width"], use_odd=cfg["use_odd"], cutoff=4.0
         )
     decoder = DensityDecoder()
+    return bridge, decoder
+
+
+def load_bridge_decoder(weights=None, device="cpu"):
+    """Load DualParityBridge (or AttnResBridge) and DensityDecoder from bundled or custom weights."""
+    device = resolve_device(device)
+    if weights is None:
+        verify_weights(WEIGHTS, MODEL_SHA256)
+        ckpt_path = WEIGHTS
+    else:
+        ckpt_path = Path(weights)
+    state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    for key in ("bridge", "student", "config"):
+        if key not in state:
+            raise ValueError(f"Checkpoint {ckpt_path} is missing required key '{key}'")
+    cfg = state["config"]
+    bridge, decoder = build_bridge_decoder_from_config(cfg)
     bridge.load_state_dict(state["bridge"], strict=True)
     decoder.load_state_dict(state["student"], strict=True)
     bridge.to(device)
@@ -176,7 +182,7 @@ def load_bridge_decoder(weights=None, device="cpu"):
 
 class Predictor:
     def __init__(self, eqv3_checkpoint, device="cpu", weights=None):
-        self.device = torch.device(device)
+        self.device = resolve_device(device)
         self.encoder = Encoder(eqv3_checkpoint, self.device)
         self.bridge, self.decoder, self.config, _ = load_bridge_decoder(
             weights=weights, device=self.device
