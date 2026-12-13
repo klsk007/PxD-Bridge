@@ -1,0 +1,45 @@
+{
+  "source": "run_tube_vasp.sh",
+  "source_sha256": "48f062e01f066340113653958483b3bbe461dd289e2a83b017cc6ffc728923a5",
+  "scope": "Input templates for VASP 6.3.2 tube calculations. These settings alone do not identify the source of the historical DFT SCF step counts.",
+  "band": {
+    "ICHARG": 11,
+    "ISYM": 0,
+    "path": "Gamma to Z",
+    "points": 21
+  },
+  "scf": {
+    "ICHARG": 1,
+    "source": "Pre-existing DFT CHGCAR for dft mode or a model CHGCAR with shared augmentation occupancies. The SCF k-point file was copied from the common inputs."
+  },
+  "inputs": {
+    "n17": {
+      "PREC": "Normal",
+      "LMAXMIX": "6",
+      "ENCUT": "400",
+      "EDIFF": "1E-5",
+      "ISPIN": "1",
+      "LASPH": ".TRUE.",
+      "ADDGRID": ".TRUE.",
+      "NBANDS": "512",
+      "NGXF": "504",
+      "NGYF": "504",
+      "NGZF": "32",
+      "ISYM_SCF": "0"
+    },
+    "n28": {
+      "PREC": "Accurate",
+      "LMAXMIX": "4",
+      "ENCUT": "400",
+      "EDIFF": "1E-5",
+      "ISPIN": "1",
+      "LASPH": ".TRUE.",
+      "ADDGRID": ".TRUE.",
+      "NBANDS": "808",
+      "NGXF": "960",
+      "NGYF": "960",
+      "NGZF": "48",
+      "ISYM_SCF": "2"
+    }
+  }
+}

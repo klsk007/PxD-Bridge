@@ -1,0 +1,116 @@
+{
+  "sources": {
+    "driver": "build_and_verify_v211.sh",
+    "driver_sha256": "4ff22b510aa41f0bf4a5b9be6cbf8177e77c6d75df28269814b8efbdb3f635da",
+    "implementation": "v2.1.1:src/pxd_bridge/finetune.py",
+    "reported_errors": "v2.1.1:README.md",
+    "grid_metadata": "periodic_table_578.csv"
+  },
+  "purpose": "Illustrative validation on selected high-error materials. Excluded from blind comparisons.",
+  "fit": "Reference geometries only, initialized from bundled PxD-Distill.",
+  "selection": "Lowest mean validation error, including epoch 0. Validation uses the corresponding perturbed geometries, 8192 fixed uniform voxels per structure (seed 42).",
+  "scoring": "Full validation grid when total validation voxels <= 20,000,000. Otherwise use the uniform validation sample. Errors are percentages of valence electron count.",
+  "limits": "Post-calibration per-material scores for the six-shot run and selected epochs are not available. The two reported reductions are computed from rounded archived means.",
+  "one_shot": {
+    "manifest": [
+      {
+        "material_id": "mp-1228633",
+        "elements": "B,H,N",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "rattle",
+        "grid": "80x80x80",
+        "voxels": 512000,
+        "before_full_grid_pct": 3.4773657313585202
+      }
+    ],
+    "scope": "bridge",
+    "epochs": 30,
+    "passes_per_epoch": 8,
+    "grad_accum": 1,
+    "probes": 1024,
+    "bridge_lr": 0.0001,
+    "decoder_lr": null,
+    "total_validation_voxels": 512000,
+    "reported_on": "full grid",
+    "reported_mean_before_pct": 3.4774,
+    "reported_mean_after_pct": 1.8263,
+    "relative_reduction_pct": 47.48087651693794
+  },
+  "six_shot": {
+    "manifest": [
+      {
+        "material_id": "mp-1228633",
+        "elements": "B,H,N",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "rattle",
+        "grid": "80x80x80",
+        "voxels": 512000,
+        "before_full_grid_pct": 3.4773657313585202
+      },
+      {
+        "material_id": "mp-1097384",
+        "elements": "Hf,Pd,Tc",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "rattle",
+        "grid": "160x160x160",
+        "voxels": 4096000,
+        "before_full_grid_pct": 4.126362855991371
+      },
+      {
+        "material_id": "mp-1097169",
+        "elements": "Cd,Mg,Pd",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "strain",
+        "grid": "168x168x168",
+        "voxels": 4741632,
+        "before_full_grid_pct": 3.419156230504953
+      },
+      {
+        "material_id": "mp-1095761",
+        "elements": "Li,Mg,Zn",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "rattle",
+        "grid": "168x168x168",
+        "voxels": 4741632,
+        "before_full_grid_pct": 3.2932168358312746
+      },
+      {
+        "material_id": "mp-569304",
+        "elements": "C",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "rattle",
+        "grid": "180x180x180",
+        "voxels": 5832000,
+        "before_full_grid_pct": 1.8638098720680876
+      },
+      {
+        "material_id": "mp-1179643",
+        "elements": "S",
+        "train": "ref",
+        "validation": "pert",
+        "perturbation": "strain",
+        "grid": "80x56x120",
+        "voxels": 537600,
+        "before_full_grid_pct": 3.86583569332119
+      }
+    ],
+    "scope": "joint",
+    "epochs": 35,
+    "passes_per_epoch": 4,
+    "grad_accum": 6,
+    "probes": 1024,
+    "bridge_lr": 0.0001,
+    "decoder_lr": 1.5e-05,
+    "total_validation_voxels": 20460864,
+    "reported_on": "uniform validation sample",
+    "reported_mean_before_pct": 3.3715,
+    "reported_mean_after_pct": 1.5284,
+    "relative_reduction_pct": 54.66706213851402
+  }
+}

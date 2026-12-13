@@ -1,0 +1,332 @@
+{
+  "protocol": "Full 10-epoch two-stage zero-DFT distillation (4 frozen-decoder + 6 joint epochs on 50,000 bulk teacher crystals, selected on 1,000 official validation crystals)",
+  "seeds": [
+    922806,
+    922807,
+    922808
+  ],
+  "runs": {
+    "pretrained_922806": {
+      "run_name": "gemini_v1",
+      "seed": 922806,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "10a4f286cd02ef1f52c4964a26a0730c2517784b258849b04a6637c71aeb7f45",
+      "teacher_val_rmse_pct": 5.6368,
+      "strain100_EdNe_mean_pct": 0.5936970060984718,
+      "strain100_wins_vs_eden": 85,
+      "strain100_diff_vs_eden_ci95_pp": [
+        -0.18044427475979444,
+        -0.11196123086577413
+      ],
+      "periodic578_EdNe_mean_pct": 0.38292035542210545,
+      "periodic578_strain290_EdNe_mean_pct": 0.33383249214737143,
+      "periodic578_rattle288_EdNe_mean_pct": 0.43234910663624726,
+      "periodic578_wins_vs_eden": 542,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        -0.09023186588485596,
+        -0.0747248300236581
+      ],
+      "nanotubes4_Erho_mean_pct": 0.9849283459253598,
+      "bulk965_Erho_mean_pct": 1.2407140947485722,
+      "bulk1000_Erho_mean_pct": 1.225268831971956,
+      "bulk1000_Erho_median_pct": 0.7665692825670203,
+      "bulk1000_wins_vs_eden": 456
+    },
+    "pretrained_922807": {
+      "run_name": "gemini_v1_seed922807",
+      "seed": 922807,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "61be7407b48aeb7723037adc490728880aba0d7b6d1c027b4460a82a31e646ea",
+      "teacher_val_rmse_pct": 5.640834973737398,
+      "strain100_EdNe_mean_pct": 0.6249351097870773,
+      "strain100_wins_vs_eden": 78,
+      "strain100_diff_vs_eden_ci95_pp": [
+        -0.14972148298148244,
+        -0.0805885555931361
+      ],
+      "periodic578_EdNe_mean_pct": 0.3843767279014957,
+      "periodic578_strain290_EdNe_mean_pct": 0.3359645537766505,
+      "periodic578_rattle288_EdNe_mean_pct": 0.43312509767998564,
+      "periodic578_wins_vs_eden": 537,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        -0.08883810466824586,
+        -0.07322600458556236
+      ],
+      "nanotubes4_Erho_mean_pct": 1.0185941655593869,
+      "bulk965_Erho_mean_pct": 1.2391209036405815,
+      "bulk1000_Erho_mean_pct": 1.2235074460449096,
+      "bulk1000_Erho_median_pct": 0.7656123751892143,
+      "bulk1000_wins_vs_eden": 485
+    },
+    "pretrained_922808": {
+      "run_name": "gemini_v1_seed922808",
+      "seed": 922808,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "9a05463ef25e66f05dccce3674d79497bac0c48cc0e1d6ede517ac357e7fc504",
+      "teacher_val_rmse_pct": 5.707522835711712,
+      "strain100_EdNe_mean_pct": 0.5843195957578122,
+      "strain100_wins_vs_eden": 89,
+      "strain100_diff_vs_eden_ci95_pp": [
+        -0.18598580098214082,
+        -0.1247651926227329
+      ],
+      "periodic578_EdNe_mean_pct": 0.3853864534595672,
+      "periodic578_strain290_EdNe_mean_pct": 0.3349645019515487,
+      "periodic578_rattle288_EdNe_mean_pct": 0.4361585574086136,
+      "periodic578_wins_vs_eden": 532,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        -0.08763760264356973,
+        -0.07234818738731989
+      ],
+      "nanotubes4_Erho_mean_pct": 1.0303442242252474,
+      "bulk965_Erho_mean_pct": 1.2400748449185637,
+      "bulk1000_Erho_mean_pct": 1.2244845195902303,
+      "bulk1000_Erho_median_pct": 0.7632929687060902,
+      "bulk1000_wins_vs_eden": 477
+    },
+    "random_922806": {
+      "run_name": "gemini_v1_random922806",
+      "seed": 922806,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "0430fe46ec6ceffcabff86fa8ecfa3575c20793a50f4d6a922c4ad8b20fe2647",
+      "teacher_val_rmse_pct": 6.307770652311875,
+      "strain100_EdNe_mean_pct": 0.7773374307946521,
+      "strain100_wins_vs_eden": 39,
+      "strain100_diff_vs_eden_ci95_pp": [
+        0.005360524368863997,
+        0.07203619306297976
+      ],
+      "periodic578_EdNe_mean_pct": 0.4680855601010882,
+      "periodic578_strain290_EdNe_mean_pct": 0.40864727248258087,
+      "periodic578_rattle288_EdNe_mean_pct": 0.5279366136058352,
+      "periodic578_wins_vs_eden": 271,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        -0.002231020711944883,
+        0.00820182440910065
+      ],
+      "nanotubes4_Erho_mean_pct": 1.0692049441848461,
+      "bulk965_Erho_mean_pct": 1.3341212346616547,
+      "bulk1000_Erho_mean_pct": 1.3177685605811351,
+      "bulk1000_Erho_median_pct": 0.8770569508368171,
+      "bulk1000_wins_vs_eden": 89
+    },
+    "random_922807": {
+      "run_name": "gemini_v1_random922807",
+      "seed": 922807,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "9d2920c81b8dba6464c3e3c0fd2af7d3281d1f7e31d969106208131baa0baa38",
+      "teacher_val_rmse_pct": 6.197529778393296,
+      "strain100_EdNe_mean_pct": 0.7824652283985734,
+      "strain100_wins_vs_eden": 23,
+      "strain100_diff_vs_eden_ci95_pp": [
+        0.01606180059604037,
+        0.07023101953031285
+      ],
+      "periodic578_EdNe_mean_pct": 0.4703742358433771,
+      "periodic578_strain290_EdNe_mean_pct": 0.4115347587539723,
+      "periodic578_rattle288_EdNe_mean_pct": 0.5296223204125696,
+      "periodic578_wins_vs_eden": 273,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        8.628121472802025e-05,
+        0.01013518560989254
+      ],
+      "nanotubes4_Erho_mean_pct": 1.0762526371069625
+    },
+    "random_922808": {
+      "run_name": "gemini_v1_random922808",
+      "seed": 922808,
+      "epochs": 10,
+      "stage1_epochs": 4,
+      "stage2_epochs": 6,
+      "checkpoint_sha256": "40c105e8f6d72aaf713a601fc25a96468b7ddcebc0c2ec7985a596e4eaf969e8",
+      "teacher_val_rmse_pct": 6.219547384460509,
+      "strain100_EdNe_mean_pct": 0.7947978826181784,
+      "strain100_wins_vs_eden": 29,
+      "strain100_diff_vs_eden_ci95_pp": [
+        0.019386081048640966,
+        0.09262971933965033
+      ],
+      "periodic578_EdNe_mean_pct": 0.47129075704265705,
+      "periodic578_strain290_EdNe_mean_pct": 0.4124655173575192,
+      "periodic578_rattle288_EdNe_mean_pct": 0.5305245053367196,
+      "periodic578_wins_vs_eden": 263,
+      "periodic578_diff_vs_eden_ci95_pp": [
+        0.0009248676341037682,
+        0.011287500963930353
+      ],
+      "nanotubes4_Erho_mean_pct": 1.0482625992417751,
+      "bulk965_Erho_mean_pct": 1.3369834284295574
+    }
+  },
+  "paired_pretrained_vs_random": {
+    "922806": {
+      "strain100_pretrained_wins": 95,
+      "strain100_diff_ci95_pp": [
+        -0.218812747723734,
+        -0.15157522256319675
+      ],
+      "periodic578_pretrained_wins": 548,
+      "periodic578_diff_ci95_pp": [
+        -0.09373672718886594,
+        -0.07748131913805974
+      ]
+    },
+    "922807": {
+      "strain100_pretrained_wins": 96,
+      "strain100_diff_ci95_pp": [
+        -0.18165846839173683,
+        -0.13420988981647486
+      ],
+      "periodic578_pretrained_wins": 554,
+      "periodic578_diff_ci95_pp": [
+        -0.09287708993451024,
+        -0.07916939684534907
+      ]
+    },
+    "922808": {
+      "strain100_pretrained_wins": 98,
+      "strain100_diff_ci95_pp": [
+        -0.2457118588454789,
+        -0.17745075374068967
+      ],
+      "periodic578_pretrained_wins": 549,
+      "periodic578_diff_ci95_pp": [
+        -0.09448373184597014,
+        -0.0780211325283754
+      ]
+    }
+  },
+  "arm_summary": {
+    "pretrained": {
+      "teacher_val_rmse_pct": {
+        "mean": 5.661719269816371,
+        "sd": 0.03971832372862786,
+        "values": [
+          5.6368,
+          5.640834973737398,
+          5.707522835711712
+        ]
+      },
+      "strain100_EdNe_mean_pct": {
+        "mean": 0.6009839038811204,
+        "sd": 0.021265680201593255,
+        "values": [
+          0.5936970060984718,
+          0.6249351097870773,
+          0.5843195957578122
+        ]
+      },
+      "periodic578_EdNe_mean_pct": {
+        "mean": 0.38422784559438944,
+        "sd": 0.001239771889752347,
+        "values": [
+          0.38292035542210545,
+          0.3843767279014957,
+          0.3853864534595672
+        ]
+      },
+      "periodic578_strain290_EdNe_mean_pct": {
+        "mean": 0.3349205159585235,
+        "sd": 0.001066711194957595,
+        "values": [
+          0.33383249214737143,
+          0.3359645537766505,
+          0.3349645019515487
+        ]
+      },
+      "periodic578_rattle288_EdNe_mean_pct": {
+        "mean": 0.43387758724161546,
+        "sd": 0.0020131217553943496,
+        "values": [
+          0.43234910663624726,
+          0.43312509767998564,
+          0.4361585574086136
+        ]
+      },
+      "nanotubes4_Erho_mean_pct": {
+        "mean": 1.0112889119033313,
+        "sd": 0.02357277134051137,
+        "values": [
+          0.9849283459253598,
+          1.0185941655593869,
+          1.0303442242252474
+        ]
+      },
+      "bulk1000_Erho_mean_pct": {
+        "mean": 1.224420265869032,
+        "sd": 0.0008824491495350824,
+        "values": [
+          1.225268831971956,
+          1.2235074460449096,
+          1.2244845195902303
+        ]
+      }
+    },
+    "random": {
+      "teacher_val_rmse_pct": {
+        "mean": 6.24161593838856,
+        "sd": 0.058339766668538365,
+        "values": [
+          6.307770652311875,
+          6.197529778393296,
+          6.219547384460509
+        ]
+      },
+      "strain100_EdNe_mean_pct": {
+        "mean": 0.784866847270468,
+        "sd": 0.008974557057303769,
+        "values": [
+          0.7773374307946521,
+          0.7824652283985734,
+          0.7947978826181784
+        ]
+      },
+      "periodic578_EdNe_mean_pct": {
+        "mean": 0.46991685099570746,
+        "sd": 0.0016508248037629305,
+        "values": [
+          0.4680855601010882,
+          0.4703742358433771,
+          0.47129075704265705
+        ]
+      },
+      "periodic578_strain290_EdNe_mean_pct": {
+        "mean": 0.4108825161980241,
+        "sd": 0.001990932883120504,
+        "values": [
+          0.40864727248258087,
+          0.4115347587539723,
+          0.4124655173575192
+        ]
+      },
+      "periodic578_rattle288_EdNe_mean_pct": {
+        "mean": 0.5293611464517082,
+        "sd": 0.0013135656744407464,
+        "values": [
+          0.5279366136058352,
+          0.5296223204125696,
+          0.5305245053367196
+        ]
+      },
+      "nanotubes4_Erho_mean_pct": {
+        "mean": 1.0645733935111947,
+        "sd": 0.014558468365717855,
+        "values": [
+          1.0692049441848461,
+          1.0762526371069625,
+          1.0482625992417751
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,502 @@
+[
+  {
+    "material_id": "mp-1009831",
+    "kpath": "GXMGRX,MR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1014230",
+    "kpath": "GXMGRX,MR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1018063",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1019559",
+    "kpath": "GYHCEM1AXH1,MDZ,YD",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1020181",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-10208",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1062805",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-10720",
+    "kpath": "GXMGRX,MR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-10733",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1074207",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1075761",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1077503",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1080111",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1080202",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1095761",
+    "kpath": "GXLTWRX1ZGYSW,L1Y,Y1Z",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1096925",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1099094",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1102248",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1103645",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1112630",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1114001",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-11193",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1186894",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1186921",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1187331",
+    "kpath": "GXYSGZS1NPY1Z,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1187818",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1188841",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1190346",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1190679",
+    "kpath": "GXMGZPNZ1M,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1192144",
+    "kpath": "GPZQGFP1Q1LZ",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1194339",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1198669",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1200987",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1208292",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1214004",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1214091",
+    "kpath": "GXMGZRAZ,XR,MA",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1215212",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1218422",
+    "kpath": "GYCDXGZD1HC,C1Z,XH1,HY,LG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1218528",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1219672",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1220374",
+    "kpath": "GXLTWRX1ZGYSW,L1Y,Y1Z",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1220464",
+    "kpath": "GXMGZPNZ1M,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1220865",
+    "kpath": "GXLTWRX1ZGYSW,L1Y,Y1Z",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1224285",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1224414",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1224466",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1225546",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1229029",
+    "kpath": "GXMGZRAZ,XR,MA",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-1256",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-13067",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-13322",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-16733",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-18148",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-21023",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-2217676",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-2218064",
+    "kpath": "GYFHZIF1,H1Y1XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-2224811",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-23270",
+    "kpath": "GHNGPH,PN",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-27171",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-28087",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-29177",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-30037",
+    "kpath": "GXYSGZS1NPY1Z,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-30949",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-3247",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-32884",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-504355",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-541093",
+    "kpath": "GYTZGXA1Y,TX1,XAZ,LG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-543045",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-550070",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-553278",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-554716",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-558514",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-579536",
+    "kpath": "GYHCEM1AXH1,MDZ,YD",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-631512",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-643257",
+    "kpath": "GXYSGZS1NPY1Z,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-676431",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-7483",
+    "kpath": "GXMGRX,MR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-756365",
+    "kpath": "GXSYGZURTZ,YT,UX,SR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-757457",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-758089",
+    "kpath": "GYTZGXA1Y,TX1,XAZ,LG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-761111",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-766025",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-767165",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-768097",
+    "kpath": "GYHCEM1AXH1,MDZ,YD",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-769074",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-770118",
+    "kpath": "GYCDXGZD1HC,C1Z,XH1,HY,LG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-770419",
+    "kpath": "GLB1,BZGX,QFP1Z,LP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-779975",
+    "kpath": "XGY,LGZ,NGM,RG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-7917",
+    "kpath": "GXMGZRAZ,XR,MA",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-861993",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-864775",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-865156",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-867110",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-8953",
+    "kpath": "GMKGALHA,LM,KH",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-96",
+    "kpath": "GYHCEM1AXH1,MDZ,YD",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-973307",
+    "kpath": "GYFLI,I1ZF1,YX1,XGN,MG",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-975912",
+    "kpath": "GXYSGZS1NPY1Z,XP",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-978274",
+    "kpath": "GXSRAZGYX1A1TY,ZT",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-978489",
+    "kpath": "GXMGRX,MR",
+    "nk_band": 100
+  },
+  {
+    "material_id": "mp-989538",
+    "kpath": "GXWKGLUWLK,UX",
+    "nk_band": 100
+  }
+]

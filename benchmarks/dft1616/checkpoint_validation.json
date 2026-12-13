@@ -1,0 +1,24 @@
+{
+  "checkpoint": "pxd-bridge-eqv3-edengnn-dft1616.pt",
+  "sha256": "9ca1b78fcc28ed005771e2a715d79635a62d596ccc630d4b17b21bff812ae5d2",
+  "structure_ids": "dft1616_manifest.json",
+  "n_structures": 1616,
+  "val_error_pct": 0.4381785760566883,
+  "finetune_info": {
+    "pxd_bridge_version": "2.1.1",
+    "scope": "joint",
+    "base_weights": "bundled_v2.0.0",
+    "voxel_holdout": true,
+    "epochs": 16,
+    "grad_accum": 8,
+    "anchor_weight": 0.01,
+    "neutrality_weight": 0.1,
+    "best_epoch": 16,
+    "pre_val_uniform_pct": 0.6621129268927458,
+    "post_val_uniform_pct": 0.4381785760566883,
+    "pre_val_full_grid_pct": null,
+    "post_val_full_grid_pct": null
+  },
+  "validation": "Within each structure, uniform voxels without replacement, 2% capped at 2048, seed 42. Mean of per-structure errors.",
+  "control": "../eden_ft1616_control.json"
+}
