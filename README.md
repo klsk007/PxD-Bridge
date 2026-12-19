@@ -1,7 +1,7 @@
-# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.5
+# PxD-Bridge (EqV3 OMat-G–EdenGNN-Uni) · v2.3.6
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.41300-b31b1b.svg)](https://arxiv.org/abs/2611.41300)
-[![Release](https://img.shields.io/badge/archive-v2.3.5-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases)
+[![Release](https://img.shields.io/badge/release-v2.3.6-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **A frozen EqV3 backbone improves predictions of charge redistribution under strain and internal displacement.**
@@ -14,7 +14,7 @@
 
 **PxD-Bridge** predicts the valence pseudo-density of periodic, nonmagnetic materials by grafting frozen representations from a universal interatomic potential trained on >100M energies and forces (**EqV3 OMat-G**) onto a universal electron-density decoder (**EdenGNN-Uni**) through a dual-parity $O(3)$-equivariant bridge.
 
-- **Two universal checkpoints** ([v2.1.1 checkpoint assets](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.1.1)): bundled **`PxD-Distill (zero-DFT)`** (`v2.0.0`, distilled on 50,000 teacher crystals with zero DFT density labels) and **`PxD-Bridge-Uni`** (`pxd-bridge-eqv3-edengnn-dft1616.pt`, adapted on 1,616 real VASP `CHGCAR`s spanning all 87 elements plus 2D/1D/vacuum geometries in 2.83 h on one L40 GPU).
+- **Two universal checkpoints** ([v2.3.6 release assets](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.6)): bundled **`PxD-Distill (zero-DFT)`** (`v2.0.0`, distilled on 50,000 teacher crystals with zero DFT density labels) and **`PxD-Bridge-Uni`** (`pxd-bridge-eqv3-edengnn-dft1616.pt`, adapted on 1,616 real VASP `CHGCAR`s spanning all 87 elements plus 2D/1D/vacuum geometries in 2.83 h on one L40 GPU), alongside all three 7-block `AttnRes` probe checkpoints.
 - **Direct VASP `CHGCAR(.gz)` & PAW export (`pxd-predict`, `pxd-npz2chgcar`)**: Pure-Python VASP5 `CHGCAR` generation (zero `f2py`/`pymatgen`), built-in reciprocal-space PAW superposition of atomic densities (`--potcar`), and optional PAW `augmentation occupancies` (`--aug-ckpt`) for direct VASP `ICHARG=1` / `ICHARG=11` restarts.
 - **Few-shot domain fine-tuning (`pxd-finetune`)**: Adapts to custom chemistries, surfaces, or functionals from 1–20 `CHGCAR`s in ~0.5–2 min on a single GPU while keeping EqV3 frozen.
 - **Continual universal scaling (`pxd-continual`, Beta)**: Memory-mapped Sample Bank + Warmup–Stable–Decay (WSD) + adaptive EMA engine for scaling universal checkpoints across growing VASP repositories without full-dataset retraining.
@@ -145,12 +145,14 @@ python examples/check_prediction.py si.npz
 Predict total pseudo-density (`SAD + deformation_density`) using `--potcar` or `--sad-chgcar`, exporting `.npz` or VASP5 `CHGCAR(.gz)` directly:
 
 ```bash
-# Write VASP5 CHGCAR directly with PxD-Bridge-Uni (recommended) — zero VASP calls required
+# Download PxD-Bridge-Uni weights and write VASP5 CHGCAR directly — zero VASP calls required
+curl -fL 'https://github.com/klsk007/PxD-Bridge/releases/download/v2.3.6/pxd-bridge-eqv3-edengnn-dft1616.pt' -o pxd-bridge-eqv3-edengnn-dft1616.pt
 pxd-predict POSCAR CHGCAR --eqv3 omat24_gradient.pt \
   --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
   --potcar POTCAR --grid 48 48 48
 
-# Append PAW augmentation occupancies for VASP ICHARG=11 non-SCF band structures / DOS
+# Append PAW augmentation occupancies for VASP ICHARG=1 / ICHARG=11 restarts
+curl -fL 'https://huggingface.co/TrueSavage/EdenGNN/resolve/99750f854c9fa93c81f180e17749ea37e38ac307/mp/vasp/EdenGNN-Uni_vasp_aug.ckpt' -o EdenGNN-Uni_vasp_aug.ckpt
 pxd-predict POSCAR CHGCAR.gz --eqv3 omat24_gradient.pt \
   --weights pxd-bridge-eqv3-edengnn-dft1616.pt \
   --potcar POTCAR --grid 48 48 48 \
@@ -225,6 +227,7 @@ deform_rho = pred.predict(atoms, shape=(24, 24, 24))
 ```
 
 ```bash
+curl -fL 'https://github.com/klsk007/PxD-Bridge/releases/download/v2.3.6/pxd-bridge-attnres-dft1616-scratch.pt' -o pxd-bridge-attnres-dft1616-scratch.pt
 python -m pxd_bridge.attnres
 python analysis/depth_attnres/plot_depth_attnres.py
 ```
@@ -244,8 +247,9 @@ python analysis/depth_attnres/plot_depth_attnres.py
 | EdenGNN-Uni VASP pseudo-density teacher | `b9ea9e299a575c9260ce3841010803149d9b7bf68dba1871f8e43a153ab4d456` |
 
 <details>
-<summary><b>Release history (v2.0.0 – v2.3.5)</b> (click to expand)</summary>
+<summary><b>Release history (v2.0.0 – v2.3.6)</b> (click to expand)</summary>
 
+- **v2.3.6** consolidates the Python wheel and all five SHA-256-verified checkpoints (`PxD-Distill`, `PxD-Bridge-Uni`, and the three 7-block `AttnRes` probes) into a single release, adds direct `curl` checkpoint download commands in Quick Start, and lowers the build requirement to `setuptools>=64` for offline HPC installations. Prediction weights and benchmark archives are unchanged.
 - **v2.3.5** adds the ten-epoch replication summaries, full signed strain scans, candidate selection, endpoint cancellation and downstream audits. The prediction weights are unchanged.
 - **v2.3.1 – v2.3.4**: Added `pxd-continual` (Beta) `mmap` Sample Bank + WSD + adaptive EMA continual universal pretraining engine; added 7-block `AttnResBridge` support, `--feature-cache-dir`, and fast header-deduplicated `--replay-manifest` / `--replay-data-dir` to `pxd-finetune`; hardened multi-GPU `cuda:<index>` placement, VASP 6.4+ HDF5 species tokens & fractional-valency / multi-block `POTCAR` parsing, Horvitz–Thompson pure-importance weighting, self-contained WSD trunk resumption, and archived selected control and ablation results (`shallow_b123_ablation.json`, `eden_ft1616_control.json`, `three_seed_pretraining_control.json`, `tube_n28_summary.json`, `dft1616_manifest.json`, `attn_stats_pert_probe.json`).
 - **v2.3.0**: Added 7-block $O(3)$-equivariant `AttnResBridge` attribution probe (`pxd_bridge.attnres`), 100-pair downstream VASP `ICHARG=11` band / `ICHARG=1` SCF benchmarks (`benchmarks/band_scf_100/`), and Extended Data Fig. 1 scripts (`analysis/depth_attnres/`).

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,8 +8,7 @@ dynamic = ["version"]
 description = "Predict periodic electron densities with an EqV3 OMat-G encoder and an EdenGNN-Uni decoder"
 readme = "README.md"
 authors = [{name = "Xin Chen", email = "xin.chen@iat.cn"}]
-license = "MIT"
-license-files = ["LICENSE", "licenses/EdenGNN-MIT.txt"]
+license = {text = "MIT"}
 requires-python = ">=3.10"
 dependencies = [
     "ase>=3.24",
@@ -33,6 +32,9 @@ pxd-predict = "pxd_bridge.cli:main"
 pxd-finetune = "pxd_bridge.finetune:main"
 pxd-continual = "pxd_bridge.continual:main"
 pxd-npz2chgcar = "pxd_bridge.cli:npz2chgcar_main"
+
+[tool.setuptools]
+license-files = ["LICENSE", "licenses/EdenGNN-MIT.txt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
