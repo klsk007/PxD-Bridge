@@ -4,6 +4,8 @@
 [![Release](https://img.shields.io/badge/release-v2.3.6-blue.svg)](https://github.com/klsk007/PxD-Bridge/releases/tag/v2.3.6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+**English** | [简体中文](README_zh.md)
+
 > **A frozen EqV3 backbone improves predictions of charge redistribution under strain and internal displacement.**
 >
 > **Manuscript** [*A Universal Interatomic Potential Already Knows Electron Density*](https://arxiv.org/abs/2611.41300) ([arXiv:2611.41300](https://arxiv.org/abs/2611.41300) · [PDF](https://arxiv.org/pdf/2611.41300))
